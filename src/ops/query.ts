@@ -1,0 +1,155 @@
+// query and execute (spec 6.1, D9, D13, D26, D31, D34)
+import { LibraryError, annotateError } from "../errors.js";
+import { Conn } from "../internal/connection.js";
+import { integerToResult, normalizeRow } from "../internal/json.js";
+import { mutexFor } from "../internal/registry.js";
+import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
+import type { DoltLiteInstance } from "../instance.js";
+import type { ExecuteResult } from "../types.js";
+
+function checkParams(params: unknown): unknown[] {
+  if (params === undefined) return [];
+  if (!Array.isArray(params)) throw new LibraryError("INVALID_ARGUMENT", "params must be an array.");
+  return params;
+}
+
+/** The statement text starting at its first significant character (leading whitespace, `;` and comments dropped). */
+function startOf(sql: string): string {
+  if (typeof sql !== "string") throw new LibraryError("INVALID_ARGUMENT", "sql must be a string.");
+  const rest = sql.slice(skipTrivia(sql));
+  if (rest.length === 0) throw new LibraryError("INVALID_ARGUMENT", "sql contains no statement.");
+  return rest;
+}
+
+/** Single-instance calls rethrow the native error with `instanceId` and `retryable` attached (spec 7). */
+function rethrow(e: unknown, id: string): never {
+  if (e instanceof LibraryError) {
+    e.instanceId ??= id;
+    throw e;
+  }
+  throw annotateError(e, id);
+}
+
+/**
+ * After every execute: the connection must still be on the sandbox branch. If not (the guard should make that
+ * impossible), reconnect to the sandbox and throw (D26).
+ */
+async function assertOnSandbox(inst: DoltLiteInstance, conn: Conn): Promise<void> {
+  const owner = inst.state.owner;
+  if (owner === undefined) return;
+  const active = await conn.scalar("SELECT active_branch()");
+  if (active === owner.sandboxBranch) return;
+  conn.close();
+  owner.conn = Conn.open({
+    adapter: inst.state.adapter, filePath: inst.filePath, branch: owner.sandboxBranch, busyTimeoutMs: inst.state.busyTimeoutMs,
+    committer: inst.state.committer, guarded: true, ...(inst.state.clock ? { clock: inst.state.clock } : {})
+  });
+  throw new LibraryError("NOT_ALLOWED_IN_WORKSPACE", `The connection of "${inst.id}" left its sandbox branch (it was on "${String(active)}"). It was put back on "${owner.sandboxBranch}".`, inst.id);
+}
+
+/** Read-only, exactly one statement, `PRAGMA query_only=1` for the call and off again in `finally` (D9, trap 7). */
+export async function runQuery(inst: DoltLiteInstance, sql: string, params?: unknown[]): Promise<unknown[]> {
+  try {
+    const bound = checkParams(params);
+    const text = startOf(sql);
+    const conn = inst.connection();
+    return await conn.enqueue(async () => {
+      try {
+        conn.setQueryOnly(true);
+        const { stmt, remainder } = conn.prepareCaller(text);
+        if (!isOnlyTrivia(remainder)) {
+          throw new LibraryError("INVALID_ARGUMENT", "query accepts exactly one statement. Use execute for several statements.", inst.id);
+        }
+        stmt.setReadBigInts(true);
+        const rows = await conn.withRetry(() => stmt.all(...bound));
+        return rows.map((r) => normalizeRow(r));
+      } finally {
+        conn.restoreSettings(false);
+      }
+    });
+  } catch (e) {
+    return rethrow(e, inst.id);
+  }
+}
+
+/**
+ * One call is one atomic unit (D13). A single statement runs with its parameters. Several statements run without
+ * parameters inside one BEGIN IMMEDIATE / COMMIT; each is vetted by the guard just before it runs, and a failure rolls
+ * back the whole string. Takes the file mutex first, then the connection queue.
+ */
+export async function runExecute(inst: DoltLiteInstance, sql: string, params?: unknown[]): Promise<ExecuteResult> {
+  let release: (() => void) | undefined;
+  try {
+    const bound = checkParams(params);
+    const text = startOf(sql);
+    const conn = inst.connection();
+    release = await mutexFor(inst.filePath).acquire();
+    return await conn.enqueue(async () => {
+      try {
+        return await executeJob(inst, conn, text, bound);
+      } finally {
+        conn.restoreSettings(false);
+      }
+    });
+  } catch (e) {
+    return rethrow(e, inst.id);
+  } finally {
+    release?.();
+  }
+}
+
+async function executeJob(inst: DoltLiteInstance, conn: Conn, text: string, params: unknown[]): Promise<ExecuteResult> {
+  const first = conn.prepareCaller(text);
+  let result: ExecuteResult;
+  if (isOnlyTrivia(first.remainder)) {
+    result = await executeSingle(conn, first.stmt, params);
+    await assertNoNonlocalRules(inst, conn); // backstop: after the fact, the statement already committed
+  } else {
+    result = await executeMany(inst, conn, first, params);
+  }
+  await assertOnSandbox(inst, conn);
+  return result;
+}
+
+/** Backstop (docs/GUARD_DESIGN.md): a workspace never has dolt_nonlocal_tables rules. */
+async function assertNoNonlocalRules(inst: DoltLiteInstance, conn: Conn): Promise<void> {
+  if (inst.state.owner === undefined) return;
+  const rules = await conn.scalar("SELECT count(*) FROM dolt_nonlocal_tables");
+  if (Number(rules) > 0) throw new LibraryError("NOT_ALLOWED_IN_WORKSPACE", "dolt_nonlocal_tables has rules, which are not allowed in a workspace.", inst.id);
+}
+
+async function executeSingle(conn: Conn, stmt: ReturnType<Conn["prepareCaller"]>["stmt"], params: unknown[]): Promise<ExecuteResult> {
+  if (stmt.columns().length > 0) {
+    stmt.setReadBigInts(true);
+    const before = Number(await conn.scalar("SELECT total_changes()"));
+    const rows = (await conn.withRetry(() => stmt.all(...params))).map((r) => normalizeRow(r));
+    const after = Number(await conn.scalar("SELECT total_changes()"));
+    const lastId = await conn.scalar("SELECT last_insert_rowid()");
+    return { changes: after - before, lastInsertRowid: integerToResult(lastId as number | bigint), rows };
+  }
+  const r = await conn.withRetry(() => stmt.run(...params));
+  return { changes: Number(r.changes), lastInsertRowid: integerToResult(r.lastInsertRowid) };
+}
+
+async function executeMany(inst: DoltLiteInstance, conn: Conn, first: ReturnType<Conn["prepareCaller"]>, params: unknown[]): Promise<ExecuteResult> {
+  if (params.length > 0) throw new LibraryError("INVALID_ARGUMENT", "Parameters are only allowed for a single statement.", inst.id);
+  await conn.beginImmediate();
+  try {
+    const before = Number(await conn.scalar("SELECT total_changes()"));
+    let current = first;
+    for (;;) {
+      current.stmt.run();
+      const rest = current.remainder;
+      if (isOnlyTrivia(rest)) break;
+      current = conn.prepareCaller(rest.slice(skipTrivia(rest)));
+    }
+    const after = Number(await conn.scalar("SELECT total_changes()"));
+    const lastId = await conn.scalar("SELECT last_insert_rowid()");
+    await assertNoNonlocalRules(inst, conn); // inside the transaction: a rule is rolled back with everything else
+    await conn.commit();
+    return { changes: after - before, lastInsertRowid: integerToResult(lastId as number | bigint) };
+  } catch (e) {
+    conn.rollback();
+    throw e;
+  }
+}

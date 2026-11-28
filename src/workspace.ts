@@ -6,8 +6,11 @@ import { getRegistry } from "./internal/registry.js";
 import { resolveSandboxName } from "./internal/naming.js";
 import { assertNonNegativeInt } from "./internal/sql.js";
 import { attachInstance } from "./ops/attach.js";
+import { runExecute, runQuery } from "./ops/query.js";
+import { allStatus, listInstances } from "./ops/readonly.js";
+import { saveWork } from "./ops/save.js";
 import { assertNothingUnmerged, deleteSandboxes } from "./ops/teardown.js";
-import type { InstanceAttachOptions, WorkspaceOptions } from "./types.js";
+import type { ExecuteResult, InstanceAttachOptions, InstanceInfo, InstanceOutcome, InstanceStatus, WorkspaceDescription, WorkspaceOptions } from "./types.js";
 
 /**
  * A set of attached DoltLite files, each with a private sandbox branch of the same name (spec 3, 4).
@@ -62,6 +65,34 @@ export class Workspace {
     const instance = this.instances.get(id);
     if (instance === undefined) throw new LibraryError("INVALID_ARGUMENT", `No instance with the id "${id}" is attached.`, id);
     return instance;
+  }
+
+  /** Read-only, one statement, under the execution guard (D9, D26). */
+  async queryInstance(id: string, sql: string, params?: unknown[]): Promise<unknown[]> {
+    return runQuery(this.getInstance(id), sql, params);
+  }
+
+  /** One call is one atomic unit (D13), under the execution guard. */
+  async executeInstance(id: string, sql: string, params?: unknown[]): Promise<ExecuteResult> {
+    return runExecute(this.getInstance(id), sql, params);
+  }
+
+  /** One-call summary an agent reads next to WORKSPACE_AGENT_GUIDE (D38). */
+  async describe(): Promise<WorkspaceDescription> {
+    return { sandboxBranch: this.sandboxBranchName, sandboxPrefix: this.prefix, instances: await this.status() };
+  }
+
+  async listInstances(): Promise<InstanceInfo[]> {
+    return listInstances(this.allInstances());
+  }
+
+  status(): Promise<InstanceStatus[]> {
+    return allStatus(this.allInstances());
+  }
+
+  /** Commit every sandbox (D4, D28). One failure does not stop the others; safe to repeat. */
+  saveWork(message: string): Promise<InstanceOutcome[]> {
+    return saveWork(this.allInstances(), message);
   }
 
   /** @internal Snapshot of the attached instances in attach order. */

@@ -19,6 +19,11 @@ describe("errors: retry classification", () => {
     expect(isRetryable(new Error("cannot commit: database is busy or branch HEAD changed. Please retry your transaction."))).toBe(true);
   });
 
+  it("a branch deleted by a peer is reported as BUSY by DoltLite but is not retryable (DEVIATIONS 18)", () => {
+    expect(isRetryable(dbError(5, "cannot write: branch 'ws-abc' no longer exists"))).toBe(false);
+    expect(isRetryable(dbError(5, "database is locked"))).toBe(true);
+  });
+
   it("other errors are not retryable", () => {
     expect(isRetryable(dbError(1, "SQL logic error"))).toBe(false);
     expect(isRetryable(dbError(6, "table locked"))).toBe(false);

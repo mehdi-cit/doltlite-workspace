@@ -1,6 +1,6 @@
 # Traceability
 
-Updated in each phase. Status after Phase 2: probes, foundation tests, branch-model integration tests (`test/integration/branch-model.test.ts`, `connection.test.ts`).
+Updated in each phase. Status after Phase 3: probes, foundation tests, `branch-model`, `query-execute`, `save-status` and `standalone-instance` integration tests (all under `test/integration/`).
 
 ## Spec tests (1 to 37) -> tests
 
@@ -15,26 +15,27 @@ Updated in each phase. Status after Phase 2: probes, foundation tests, branch-mo
 | 8 | [P09] | `branch-model.test.ts` [T08] (two tests, platform-specific) |
 | 9 | | `branch-model.test.ts` [T09] (cleanup after failed attach, resume, SANDBOX_MISSING, tip) |
 | 10 | | Phase 5 |
-| 11 | [P10] | `integration/connection.test.ts` [T11] (Phase 1), Phase 3 |
-| 12 | [P12] | `integration/connection.test.ts` [T12] (Phase 1), Phase 5, 7 |
-| 13, 14 | | Phase 3, 5, 7 |
+| 11 | [P10] | `connection.test.ts` [T11]; `query-execute.test.ts` [T11] (several statements, triggers) |
+| 12 | [P12] | `connection.test.ts` [T12]; `query-execute.test.ts` [T12] (retryable after busyTimeoutMs); Phase 5, 7 |
+| 13 | | `save-status.test.ts` [T13] (saveWork idempotent, partial failure); Phase 5, 7 for the merges |
+| 14 | | Phase 5, 7 |
 | 15, 21 | [P13] | Phase 9 |
 | 16 | [P23] | `branch-model.test.ts` [T16] |
 | 17 | | Phase 8 |
-| 18, 27 | [P19] | Phase 3 |
+| 18, 27 | [P19] | `query-execute.test.ts` [T18][T27] |
 | 19 | [P03] | Phase 5 |
 | 20 | [P12] | Phase 5 |
 | 22 | [P14] | `branch-model.test.ts` [T22] (two tests) |
 | 23 | [P15] | `integration/connection.test.ts` [T23], `branch-model.test.ts` [T23] |
-| 24, 33 | [P16] | Phase 3 |
+| 24, 33 | [P16] | `save-status.test.ts` [T33]; `standalone-instance.test.ts` (commit return value, status columns) |
 | 25 | [P17] | `branch-model.test.ts` [T25] |
 | 26 | [P18] | Phase 9 (optional) |
-| 28 | `p02-guard-feasibility.test.ts` [P02] to [P02f] (redefined, DEVIATIONS 1) | `guard.test.ts`, `integration/connection.test.ts` [T28] (Phase 1); Phase 3, S07 |
+| 28 | `p02-guard-feasibility.test.ts` [P02] to [P02f] (redefined, DEVIATIONS 1) | `guard.test.ts`, `connection.test.ts` [T28]; `query-execute.test.ts` [T28] through executeInstance, queryInstance and getInstance(id).execute; S07 in Phase 7 |
 | 29 | [P05] | Phase 5 |
 | 30 | | Phase 5 |
 | 31 | [P11] | Phase 4 |
 | 32 | [P20] | `branch-model.test.ts` [T32] (ignored content refuses destroy; nonlocal refuses attach) |
-| 35 | [P22] | Phase 4, S11 |
+| 35 | [P22] | `query-execute.test.ts` (native bigint, Uint8Array, JSON encoding); Phase 4, S11 for diffs |
 | 36 | | Phase 7 (S10) |
 | 37 | | Phase 7 (S01, S02) |
 
@@ -65,4 +66,17 @@ Updated in each phase. Status after Phase 2: probes, foundation tests, branch-mo
 | D29 (ignored content, nonlocal refusal) | `branch-model.test.ts` [T32] |
 | D35 (SANDBOX_MISSING) | `branch-model.test.ts` [T09] |
 
-Decisions with later phases: D3, D4, D9, D13 to D16, D18, D20, D27, D28, D30, D38, D40, D41.
+| Decision | Tests (Phase 3) |
+|---|---|
+| D4 / D28 (saveWork, single call, skip, partial failure) | `save-status.test.ts` |
+| D9 (query_only, one statement) | `query-execute.test.ts` |
+| D13 (one execute call is one atomic unit) | `query-execute.test.ts` |
+| D15 (status, listInstances) | `save-status.test.ts` |
+| D20 (sourceDirty in status) | `save-status.test.ts` status test |
+| D26 / D39 (guard through the library) | `query-execute.test.ts` guard describe |
+| D29 (ignoredChanges, ignored tables never saved) | `save-status.test.ts` |
+| D31 (native bigint and BLOB, JSON) | `query-execute.test.ts` |
+| D34 (standalone instance, merge returns report, checkout/merge throw when owned) | `standalone-instance.test.ts` |
+| D38 (describe) | `save-status.test.ts` |
+
+Decisions with later phases: D3, D14, D16, D18, D27, D30, D40, D41.

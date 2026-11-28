@@ -39,6 +39,9 @@ interface NativeErrorShape {
 
 const SQLITE_BUSY = 5;
 
+/** DoltLite reports a branch deleted by a peer as SQLITE_BUSY, but retrying can never succeed (DEVIATIONS 18). */
+const PERMANENT_BUSY = /^cannot write: branch '.*' no longer exists/;
+
 const RETRYABLE_MESSAGES = [
   "database is locked",
   "cannot commit: database is busy or branch HEAD changed. Please retry your transaction."
@@ -52,6 +55,7 @@ export function isRetryable(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   if (error instanceof LibraryError) return false;
   const e = error as NativeErrorShape;
+  if (typeof e.message === "string" && PERMANENT_BUSY.test(e.message)) return false;
   if (typeof e.errcode === "number" && (e.errcode & 0xff) === SQLITE_BUSY) return true;
   const message = typeof e.message === "string" ? e.message : "";
   return RETRYABLE_MESSAGES.some((m) => message.includes(m));

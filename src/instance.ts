@@ -4,6 +4,9 @@ import type { Clock } from "./internal/busy.js";
 import { Conn } from "./internal/connection.js";
 import { canonicalizePath } from "./internal/paths.js";
 import { assertNonNegativeInt } from "./internal/sql.js";
+import * as vc from "./ops/vc.js";
+import { runExecute, runQuery } from "./ops/query.js";
+import type { ConflictReport, ExecuteResult, StatusRow } from "./types.js";
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
@@ -43,7 +46,6 @@ export interface InstanceState {
 /**
  * One workspace's view of one database file (spec 3.1). Standalone use has no guard and opens its connection on first use.
  * A workspace-owned instance is created by the workspace and uses the sandbox connection and the guard.
- * Query, execute, commit and the other methods are added in Phase 3.
  */
 export class DoltLiteInstance {
   readonly id: string;
@@ -92,6 +94,49 @@ export class DoltLiteInstance {
       });
     }
     return this.state.conn;
+  }
+
+  /** Read-only, exactly one statement. Guarded when workspace-owned (D9, D26). */
+  query(sql: string, params?: unknown[]): Promise<unknown[]> {
+    return runQuery(this, sql, params);
+  }
+
+  /** One call is one atomic unit (D13). Guarded when workspace-owned. */
+  execute(sql: string, params?: unknown[]): Promise<ExecuteResult> {
+    return runExecute(this, sql, params);
+  }
+
+  branch(name: string, startPoint?: string): Promise<void> {
+    return vc.branch(this, name, startPoint);
+  }
+
+  /** dolt_connect_branch. Throws on a workspace-owned instance. */
+  checkout(branch: string): Promise<void> {
+    return vc.checkout(this, branch);
+  }
+
+  /** `active_branch()`. */
+  currentBranch(): Promise<string> {
+    return vc.currentBranch(this);
+  }
+
+  /** No argument stages everything (`-A`, D34). */
+  add(pathspec?: string): Promise<void> {
+    return vc.add(this, pathspec);
+  }
+
+  /** The raw scalar of dolt_commit: the hash, or a status string (D24). */
+  commit(message: string): Promise<string> {
+    return vc.commit(this, message);
+  }
+
+  /** Rolls back on conflict and returns a report. Throws on a workspace-owned instance (D34). */
+  merge(branch: string): Promise<{ success: boolean; conflicts?: ConflictReport }> {
+    return vc.merge(this, branch);
+  }
+
+  status(): Promise<StatusRow[]> {
+    return vc.status(this);
   }
 
   /** Close a standalone instance. A workspace-owned instance is ended with detachInstance or destroy. */

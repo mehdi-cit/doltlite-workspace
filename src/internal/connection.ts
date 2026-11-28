@@ -110,7 +110,8 @@ export class Conn {
 
   // ---- busy handling (D33) -------------------------------------------------------------------------------
 
-  private retry<T>(fn: () => T): Promise<T> {
+  /** Run fn, retrying busy errors asynchronously outside a transaction (D33). Only at safe restart points. */
+  withRetry<T>(fn: () => T): Promise<T> {
     return withBusyRetry(fn, { busyTimeoutMs: this.busyTimeoutMs, clock: this.clock, inTransaction: () => this.raw.isTransaction });
   }
 
@@ -128,7 +129,7 @@ export class Conn {
 
   /** All rows; integers within the safe range are numbers. Busy errors are retried outside a transaction. */
   all(sql: string, params: unknown[] = []): Promise<Row[]> {
-    return this.retry(() => (this.internalStatement(sql).all(...params) as Row[]).map((r) => normalizeRow(r)));
+    return this.withRetry(() => (this.internalStatement(sql).all(...params) as Row[]).map((r) => normalizeRow(r)));
   }
 
   async get(sql: string, params: unknown[] = []): Promise<Row | undefined> {
@@ -142,17 +143,17 @@ export class Conn {
   }
 
   run(sql: string, params: unknown[] = []): Promise<{ changes: number | bigint; lastInsertRowid: number | bigint }> {
-    return this.retry(() => this.internalStatement(sql).run(...params));
+    return this.withRetry(() => this.internalStatement(sql).run(...params));
   }
 
   /** Run SQL without parameters (several statements allowed). Library SQL only. */
   exec(sql: string): Promise<void> {
-    return this.retry(() => this.raw.exec(sql));
+    return this.withRetry(() => this.raw.exec(sql));
   }
 
   /** `BEGIN IMMEDIATE` takes DoltLite's write lock now (D24). Busy errors are retried asynchronously (safe restart point). */
   beginImmediate(): Promise<void> {
-    return this.retry(() => this.raw.exec("BEGIN IMMEDIATE"));
+    return this.withRetry(() => this.raw.exec("BEGIN IMMEDIATE"));
   }
 
   /** COMMIT with the native busy timeout raised to the full busyTimeoutMs for this one statement (D33). */
@@ -168,6 +169,11 @@ export class Conn {
   /** ROLLBACK if a transaction is open. Never throws because of a closed transaction. */
   rollback(): void {
     if (this.raw.isTransaction) this.raw.exec("ROLLBACK");
+  }
+
+  /** Turn `PRAGMA query_only` on or off (D9). Library-controlled; callers cannot assign it (guard rule 1). */
+  setQueryOnly(on: boolean): void {
+    this.raw.exec(`PRAGMA query_only = ${on ? 1 : 0}`);
   }
 
   // ---- caller SQL (guarded) ----------------------------------------------------------------------------------
@@ -203,6 +209,7 @@ export class Conn {
    * `queryOnly` is the value the job type requires. A no-op on unguarded connections except for `query_only`.
    */
   restoreSettings(queryOnly: boolean): void {
+    if (this.closed) return; // e.g. the connection was replaced after it left the sandbox branch
     this.raw.exec(`PRAGMA query_only = ${queryOnly ? 1 : 0}`);
     if (!this.guarded) return;
     this.raw.exec(`PRAGMA busy_timeout = ${nativeBusySlice(this.busyTimeoutMs)}`);

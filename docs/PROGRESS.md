@@ -1,13 +1,13 @@
 # Progress
 
 ## Current phase
-Phase 3: Query, execute, saveWork, listInstances, status, describe. Status: in progress (Phase 2 done).
+Phase 4: Diff and log. Status: in progress (Phase 3 done).
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")
 - [x] Phase 1: Foundations (212 tests; coverage stmts 99.8, branches 96.7, funcs 100, lines 100)
 - [x] Phase 2: Branch model (241 tests; coverage stmts 96.8, branches 91.5, funcs 98.5, lines 97.8)
-- [ ] Phase 3: Query, execute, saveWork, status
+- [x] Phase 3: Query, execute, saveWork, status (286 tests; coverage stmts 97.3, branches 92.8, funcs 98.5, lines 98.4)
 - [ ] Phase 4: Diff and log
 - [ ] Phase 5: Merge engine
 - [ ] Phase 6: Sync
@@ -16,6 +16,9 @@ Phase 3: Query, execute, saveWork, listInstances, status, describe. Status: in p
 - [ ] Phase 9: Hints
 
 ## Handoff notes
+- Phase 3 built: `ops/query.ts` (runQuery/runExecute), `ops/save.ts`, `ops/readonly.ts` (`readOnlyJob`, `readStatusRows`, `instanceStatus`, `listInstances`, `allStatus`; Phase 4 adds diff and log here or in a new file), `ops/report.ts` (`readConflictReport`, `isClean`: reused by the Phase 5 engine), `ops/vc.ts` (DoltLiteInstance methods). Workspace now has queryInstance, executeInstance, describe, listInstances, status, saveWork.
+- Conventions: caller SQL only via `conn.prepareCaller` (guarded); library SQL via `conn.all/get/scalar/run/exec` inside `conn.enqueue`; writers take `mutexFor(inst.filePath)` first; reads run through `readOnlyJob` (query_only on, reset in finally); single-instance errors go through `annotateError`/`LibraryError.instanceId`.
+- Findings to remember: errcode carries extended codes (1555 constraint, 517 busy-snapshot); a peer-deleted branch shows as errcode 5 (not retryable, DEVIATIONS 18); `PRAGMA query_only` read inside `queryInstance` reports 1.
 - Phase 2 built: `instance.ts` (DoltLiteInstance with `state`, lazy standalone `connection()`, `close()`), `ops/attach.ts`, `ops/teardown.ts` (`unmergedKinds`, `assertNothingUnmerged`, `deleteSandboxes`), `workspace.ts` (attachInstance, detachInstance, getInstance, destroy, `allInstances()` internal). Owned instances hold `state.owner = {sandboxBranch, sourceBranch, conn}`. Attach uses a bare admin connection (default branch) for checks and `-D` cleanup of what it created; teardown deletes from a connection on the source branch.
 - Phase 3 still has to add to DoltLiteInstance: query, execute, branch, checkout, currentBranch, add, commit, merge (throws when owned), status. Standalone code in instance.ts is not covered yet.
 - `Workspace.getInstance(id).state.owner` is how tests reach internals (`state` is `@internal`, stripped from d.ts).
