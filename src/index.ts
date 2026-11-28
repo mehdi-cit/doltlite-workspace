@@ -39,5 +39,6 @@ export type {
   DiffOptions,
   InstanceDiff,
   LogOptions,
-  InstanceLog
+  InstanceLog,
+  LogCommit
 } from "./types.js";

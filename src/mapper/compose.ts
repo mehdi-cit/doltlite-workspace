@@ -100,5 +100,23 @@ export function compose<T extends Record<string, unknown[]> = Record<string, unk
   const frozen = new Map<string, RowTarget>();
   for (const [id, rt] of rows) frozen.set(id, cloneTarget(rt));
   const snapshot: Snapshot = { rows: frozen };
-  return { roots: roots as T, snapshot };
+  const byEntity = new Map<string, unknown[]>();
+  for (const [id, obj] of identity) {
+    const entity = id.slice(0, id.indexOf("|"));
+    const list = byEntity.get(entity) ?? [];
+    list.push(obj);
+    byEntity.set(entity, list);
+  }
+  return {
+    roots: roots as T,
+    snapshot,
+    lookup: <V>(entity: string, key: Key): V | undefined => {
+      if (!(entity in mapping.entities)) throw new MapperError("INVALID_MAPPING", `The mapping has no entity "${entity}".`, entity);
+      return ref<V>(entity, key);
+    },
+    objectsOf: <V>(entity: string): V[] => {
+      if (!(entity in mapping.entities)) throw new MapperError("INVALID_MAPPING", `The mapping has no entity "${entity}".`, entity);
+      return [...(byEntity.get(entity) ?? [])] as V[];
+    }
+  };
 }

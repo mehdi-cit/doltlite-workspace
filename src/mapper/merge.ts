@@ -27,7 +27,7 @@ export function merge(sets: readonly ChangeSet[]): ChangeSet {
         a = { db: t.db, table: t.table, keyColumns: [...t.keyColumns], inserts: new Map(), updates: new Map(), deletes: new Map() };
         acc.set(id, a);
       } else if (a.keyColumns.join() !== t.keyColumns.join()) {
-        throw new ChangeSetConflictError(`Table ${t.table}: the change sets identify its rows by different key columns (${a.keyColumns.join(", ")} and ${t.keyColumns.join(", ")}).`, t.table, {});
+        throw new ChangeSetConflictError(`Table ${t.db}.${t.table}: the change sets identify its rows by different key columns (${a.keyColumns.join(", ")} and ${t.keyColumns.join(", ")}).`, t.table, {}, t.db);
       }
       add(a, t);
     }
@@ -47,7 +47,7 @@ export function merge(sets: readonly ChangeSet[]): ChangeSet {
 
 function add(a: Acc, t: TableChange): void {
   const conflict = (what: string, key: Key): never => {
-    throw new ChangeSetConflictError(`Table ${a.table}, row ${keyString(key)}: ${what}`, a.table, key);
+    throw new ChangeSetConflictError(`Table ${a.db}.${a.table}, row ${keyString(key)}: ${what}`, a.table, key, a.db);
   };
 
   for (const row of t.inserts) {

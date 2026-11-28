@@ -140,6 +140,13 @@ export interface ComposeResult<T extends Record<string, unknown[]> = Record<stri
   /** The objects of every root entity, by entity name. */
   roots: T;
   snapshot: Snapshot;
+  /**
+   * The object built for a row of any entity (root, child or reference), by its key: the same instance the identity map handed
+   * out. Reaches references that no object points at (an item no order line uses yet). `undefined` if no such row was read.
+   */
+  lookup<V = unknown>(entity: string, key: Key): V | undefined;
+  /** Every object built for an entity, in row order (references and children included). */
+  objectsOf<V = unknown>(entity: string): V[];
 }
 
 export interface DiffOptions {

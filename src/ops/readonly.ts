@@ -24,7 +24,7 @@ function owner(inst: DoltLiteInstance) {
 
 export function instanceInfo(inst: DoltLiteInstance): InstanceInfo {
   const o = owner(inst);
-  return { id: inst.id, filePath: inst.filePath, sandboxBranch: o.sandboxBranch, sourceBranch: o.sourceBranch };
+  return { id: inst.id, instanceId: inst.id, filePath: inst.filePath, sandboxBranch: o.sandboxBranch, sourceBranch: o.sourceBranch };
 }
 
 export function listInstances(instances: DoltLiteInstance[]): InstanceInfo[] {

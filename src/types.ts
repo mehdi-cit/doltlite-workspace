@@ -74,7 +74,14 @@ export interface WorkspaceDescription {
   instances: InstanceStatus[];
 }
 
-export interface InstanceInfo { id: string; filePath: string; sandboxBranch: string; sourceBranch: string }
+export interface InstanceInfo {
+  id: string;
+  /** The same value as `id`, under the name the other results (`diff`, `log`, outcomes, reports) use. */
+  instanceId: string;
+  filePath: string;
+  sandboxBranch: string;
+  sourceBranch: string;
+}
 export type StatusRow = { table_name: string; staged: boolean; status: "new table" | "modified" | "deleted" };
 export interface InstanceStatus extends InstanceInfo {
   uncommitted: StatusRow[];
@@ -106,7 +113,9 @@ export interface InstanceDiff {
   }[];
 }
 export interface LogOptions { instanceId?: string; limit?: number }
-export interface InstanceLog { instanceId: string; commits: Record<string, unknown>[] }
+/** One commit of `log()`: the columns of `dolt_log`. */
+export interface LogCommit { commit_hash: string; committer: string; email: string; date: string; message: string; [column: string]: unknown }
+export interface InstanceLog { instanceId: string; commits: LogCommit[] }
 
 /** An instance as an agent sees it: no file path. */
 export type AgentInstanceInfo = Omit<InstanceInfo, "filePath">;

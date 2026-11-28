@@ -4,7 +4,7 @@ import type { Conn } from "../internal/connection.js";
 import { toJsonValue } from "../internal/json.js";
 import { assertNonNegativeInt, quoteIdent } from "../internal/sql.js";
 import type { DoltLiteInstance } from "../instance.js";
-import type { DiffOptions, InstanceDiff, InstanceLog, LogOptions } from "../types.js";
+import type { DiffOptions, InstanceDiff, InstanceLog, LogCommit, LogOptions } from "../types.js";
 import { readOnlyJob } from "./readonly.js";
 
 type TableEntry = InstanceDiff["tables"][number];
@@ -145,7 +145,7 @@ export async function log(instances: DoltLiteInstance[], options: LogOptions = {
         const conn = inst.connection();
         return readOnlyJob(conn, async () => {
           const rows = await conn.all("SELECT * FROM dolt_log(?) LIMIT ?", [`${o.sourceBranch}..${o.sandboxBranch}`, limit]);
-          return { instanceId: inst.id, commits: rows.map((r) => toJsonValue(r) as Record<string, unknown>) };
+          return { instanceId: inst.id, commits: rows.map((r) => toJsonValue(r) as LogCommit) };
         });
       })
     )

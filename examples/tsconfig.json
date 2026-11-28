@@ -7,5 +7,5 @@
     "types": ["node"],
     "erasableSyntaxOnly": true
   },
-  "include": ["ts", "realistic"]
+  "include": ["ts", "realistic", "sophisticated"]
 }

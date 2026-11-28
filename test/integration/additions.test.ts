@@ -156,7 +156,7 @@ describe("agentView()", () => {
     const text = JSON.stringify([await agent.describe(), await agent.listInstances(), await agent.status()]);
     expect(text).not.toContain("a.db");
     expect(text).not.toContain("filePath");
-    expect((await agent.listInstances())[0]).toEqual({ id: "a", sandboxBranch: ws.sandboxBranchName, sourceBranch: "main" });
+    expect((await agent.listInstances())[0]).toEqual({ id: "a", instanceId: "a", sandboxBranch: ws.sandboxBranchName, sourceBranch: "main" });
     expect(agent.sandboxBranch).toBe(ws.sandboxBranchName);
     expect((await agent.diff())[0]?.tables.map((t) => t.name)).toEqual(["t"]);
     expect((await agent.log())[0]?.commits.length).toBe(1);

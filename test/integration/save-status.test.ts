@@ -112,7 +112,7 @@ describe("listInstances, status, describe (D15, D20, D29, D38)", () => {
     const list = await ws.listInstances();
     expect(list.map((i) => i.id)).toEqual(["a", "b"]);
     expect(list[0]?.filePath).toBe(ws.getInstance("a").filePath);
-    expect(list[1]).toEqual({ id: "b", filePath: ws.getInstance("b").filePath, sandboxBranch: ws.sandboxBranchName, sourceBranch: "main" });
+    expect(list[1]).toEqual({ id: "b", instanceId: "b", filePath: ws.getInstance("b").filePath, sandboxBranch: ws.sandboxBranchName, sourceBranch: "main" });
     void a; void b;
   });
 

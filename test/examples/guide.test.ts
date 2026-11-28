@@ -1119,7 +1119,8 @@ describe("GUIDE.md: claims added for the exhaustive example", () => {
       schema: "CREATE TABLE schema_version(v INTEGER PRIMARY KEY); CREATE TABLE order_lines(id INTEGER PRIMARY KEY, qty INTEGER); INSERT INTO order_lines VALUES (1, 1);", committer
     });
     const migrate = async (ws: Workspace) => {
-      const [{ v }] = (await ws.queryInstance("orders", "SELECT coalesce(max(v), 1) AS v FROM schema_version")) as [{ v: number }];
+      const found = (await ws.queryInstance("orders", "SELECT coalesce(max(v), 1) AS v FROM schema_version")) as { v: number }[];
+      const v = found[0]?.v ?? 1;
       if (v < 2) await ws.executeInstance("orders", "ALTER TABLE order_lines ADD COLUMN note TEXT NOT NULL DEFAULT ''; INSERT INTO schema_version(v) VALUES (2);");
     };
     await inWorkspace({ orders: file }, "v2", migrate);
@@ -1196,6 +1197,79 @@ describe("GUIDE.md: claims added for the exhaustive example", () => {
       throw error;
     }
     expect(rows(file, "main", "SELECT (SELECT n FROM stock) AS n, (SELECT cost FROM items) AS cost")).toEqual([{ n: 2, cost: 99 }]);
+  });
+});
+
+describe("GUIDE.md: fixes after the Sonnet experiment", () => {
+  it("4 instanceId on listInstances/status (and the agent view), typed log commits", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "a.db"), { schema: "CREATE TABLE p(id INTEGER PRIMARY KEY);", committer });
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("crm", file);
+      expect((await ws.listInstances())[0]!.instanceId).toBe("crm");
+      expect((await ws.status())[0]!.instanceId).toBe("crm");
+      expect((await ws.agentView().status())[0]!.instanceId).toBe("crm");
+      await ws.executeInstance("crm", "INSERT INTO p VALUES (1)");
+      await ws.saveWork("one");
+      const [commit] = (await ws.log())[0]!.commits;
+      const typed: lib.LogCommit = commit!;
+      expect([typed.message, typed.committer, typeof typed.commit_hash, typeof typed.date, typeof typed.email]).toEqual(["one", "Guide Test", "string", "string", "string"]);
+    } finally {
+      await ws.destroy({ discard: true });
+    }
+  });
+
+  it("8.C ChangeSetConflictError names the database; compose's lookup and objectsOf reach references nobody points at", () => {
+    const set = (cost: number): ChangeSet => ({ version: 1, tables: [{ db: "inventory", table: "items", keyColumns: ["id"], inserts: [], updates: [{ key: { id: 10 }, set: { cost } }], deletes: [] }] });
+    try { merge([set(1), set(2)]); throw new Error("no conflict"); } catch (e) {
+      const c = e as mapper.ChangeSetConflictError;
+      expect([c.db, c.table, c.key]).toEqual(["inventory", "items", { id: 10 }]);
+      expect(c.message).toContain("inventory.items");
+    }
+    class Product { id: number; constructor(id: number) { this.id = id; } }
+    class Line { product: Product; constructor(product: Product) { this.product = product; } }
+    class Order { id: number; lines: Line[] = []; constructor(id: number) { this.id = id; } }
+    const m = defineMapping({
+      entities: {
+        product: { source: "products", key: ["id"], reference: true, fromRow: (r: Row) => new Product(Number(r.id)) },
+        order: { source: "orders", key: ["id"], fromRow: (r) => new Order(Number(r.id)),
+                 toRows: (o: Order) => [{ target: { db: "d", table: "orders" }, key: { id: o.id }, row: { id: o.id } }], tables: [{ db: "d", table: "orders" }] },
+        line: { source: "lines", key: ["order_id", "line_no"], parent: { entity: "order", foreignKey: { order_id: "id" } },
+                fromRow: (r, ctx) => new Line(ctx.ref<Product>("product", { id: r.product_id }) as Product),
+                attach: (o: Order, l: Line) => { o.lines.push(l); }, children: (o: Order) => o.lines,
+                toRows: (l: Line) => [{ target: { db: "d", table: "lines" }, key: { order_id: undefined, line_no: 1 }, row: { line_no: 1, product_id: l.product.id } }], tables: [{ db: "d", table: "lines" }] }
+      }
+    });
+    const result = compose<{ order: Order[] }>(m, { products: [{ id: 7 }, { id: 25 }], orders: [{ id: 1 }], lines: [{ order_id: 1, line_no: 1, product_id: 7 }] });
+    const p7 = result.lookup<Product>("product", { id: 7 });
+    expect(p7).toBe(result.roots.order[0]!.lines[0]!.product);         // the identity map's instance
+    expect(result.lookup<Product>("product", { id: 25 })!.id).toBe(25); // nobody points at it, still reachable
+    expect(result.lookup("product", { id: 99 })).toBeUndefined();
+    expect(result.objectsOf<Product>("product").map((p) => p.id)).toEqual([7, 25]);
+    expect(result.objectsOf("line")).toHaveLength(1);
+    expect(() => result.lookup("nope", { id: 1 })).toThrow(mapper.MapperError);
+    result.roots.order[0]!.lines[0]!.product = result.lookup<Product>("product", { id: 25 })!;
+    expect(diff(m, result.snapshot, result.roots).tables[0]!.updates).toEqual([{ key: { order_id: 1, line_no: 1 }, set: { product_id: 25 } }]);
+  });
+
+  it("8.C converters called by hand in callback style; 7.9 previewSync reports a constraint violation without throwing", async () => {
+    expect(mapper.nullable(mapper.isoDate).write(null)).toBeNull();
+    expect(mapper.isoDate.write(mapper.isoDate.read("2026-03-01T00:00:00.000Z"))).toBe("2026-03-01T00:00:00.000Z");
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "a.db"), { schema: "CREATE TABLE p(id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE);", committer });
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("x", file);
+      await ws.executeInstance("x", "INSERT INTO p VALUES (1, 'dup')");
+      await ws.saveWork("mine");
+      await peerCommits(file, ["INSERT INTO p VALUES (2, 'dup')"], "peer");
+      const preview = await ws.previewSync();
+      expect(preview.clean).toBe(false);
+      expect(preview.instances[0]!.constraintViolations).toEqual([{ table: "p", count: 2 }]);
+    } finally {
+      await ws.destroy({ discard: true });
+    }
   });
 });
 

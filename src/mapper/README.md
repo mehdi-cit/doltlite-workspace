@@ -11,7 +11,7 @@ import { defineMapping, compose, diff, merge, order, toSql } from "doltlite-work
 ## The idea in five lines
 
 1. You describe how a **row** becomes an **object** and how an object becomes **rows** (`defineMapping`).
-2. `compose(mapping, rows)` builds your objects (classes, `Map`, `Set`, value objects, cycles...) and takes a **snapshot** of the rows those objects stand for.
+2. `compose(mapping, rows)` builds your objects (classes, `Map`, `Set`, value objects, cycles...) and takes a **snapshot** of the rows those objects stand for. Besides `roots` and `snapshot`, its result has `lookup(entity, key)` and `objectsOf(entity)` to reach any object it built, references nobody points at included.
 3. Your code edits the objects freely.
 4. `diff(mapping, snapshot, roots)` asks the mapping for the rows the objects stand for **now** and compares them with the snapshot. The result is a `ChangeSet`: inserts, updates (only the changed columns) and deletes.
 5. You apply the change set however you like. With a DoltLite workspace: `toSql(order(...))`, then `executeInstance` for each statement, `saveWork`, `previewMerge`, `mergeBack`.
@@ -75,7 +75,7 @@ Plain JSON-friendly data:
 { version: 1, tables: [{ db, table, keyColumns, inserts: Row[], updates: [{ key, set }], deletes: Key[] }] }
 ```
 
-- `merge([a, b, c])` combines change sets. Identical edits coalesce. Contradictions throw `ChangeSetConflictError`: two values for one column, an insert of a row another set inserts differently, an update or insert of a row another set deletes. Nothing is resolved silently.
+- `merge([a, b, c])` combines change sets. Identical edits coalesce. Contradictions throw `ChangeSetConflictError` (with `db`, `table`, `key`): two values for one column, an insert of a row another set inserts differently, an update or insert of a row another set deletes. Nothing is resolved silently.
 - `order(changeSet, [mappings], extraDependencies?)` gives steps: inserts parents first, then updates, then deletes children first. Dependencies come from the mappings (a child after its parent, a link after both ends, tables within an entity in the order given); add your own (for example across databases) as the third argument. A cycle is `DEPENDENCY_CYCLE`.
 - `toSql(steps)` (the one part that knows SQL, and optional): quoted identifiers, every value a bound parameter, an INSERT with only the columns the row has, an UPDATE with only the changed columns.
 - `serializeChangeSet` / `deserializeChangeSet`: survive `JSON.stringify` (bigint, bytes and dates are tagged).

@@ -25,12 +25,15 @@ export class MapperError extends Error {
 
 /** Two change sets disagree about the same row or column. */
 export class ChangeSetConflictError extends MapperError {
+  /** The database name of the table (as in the change set's `db`). */
+  readonly db: string;
   readonly table: string;
   readonly key: Record<string, unknown>;
 
-  constructor(message: string, table: string, key: Record<string, unknown>) {
+  constructor(message: string, table: string, key: Record<string, unknown>, db = "") {
     super("CHANGESET_CONFLICT", message);
     this.name = "ChangeSetConflictError";
+    this.db = db;
     this.table = table;
     this.key = key;
   }
