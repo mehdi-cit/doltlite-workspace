@@ -21,7 +21,7 @@ Updated in each phase. Status after Phase 9 (`hints.test.ts`), Phase 8 (`public-
 | 14 | | `merge-back.test.ts` [T14] (opposite order, no deadlock); `concurrency.test.ts` (acquireMany x100); S08 in Phase 7 |
 | 15, 21 | [P13] | `hints.test.ts` [T15] (uncommitted rows only with includeUncommitted, through a short-lived read-only connection) and [T21] (it blocks nobody: write, save, destroy afterwards) |
 | 16 | [P23] | `branch-model.test.ts` [T16] |
-| 17 | | `test/smoke/run-smoke.mjs` (`npm run test:smoke`): CommonJS `require()` and `import()`, ESM, on Node 24 and Bun; found and fixed the missing `default` export condition (DEVIATIONS 26). Minimum Node 22.12 not available here (DEVIATIONS 27) |
+| 17 | | `test/smoke/run-smoke.mjs` (`npm run test:smoke`): CommonJS `require()` and `import()`, ESM, on Node 24 and Bun; found and fixed the missing `default` export condition (DEVIATIONS 26). also run with Node 22.12.0 (the declared floor): all 446 tests and the smoke test pass (DEVIATIONS 27) |
 | 18, 27 | [P19] | `query-execute.test.ts` [T18][T27] |
 | 19 | [P03] | `merge-back.test.ts` [T12] (BEGIN IMMEDIATE contention) and [T06][D27] (checks under the lock) |
 | 20 | [P12] | no library-level test: a busy-snapshot cannot be induced deterministically through the library. The engine never retries inside a transaction (`concurrency.test.ts` busy, `connection.test.ts`) and BEGIN IMMEDIATE avoids the upgrade case (P03, P12 probes) |

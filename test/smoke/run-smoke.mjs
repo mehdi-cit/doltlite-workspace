@@ -124,5 +124,5 @@ console.log("OK esm " + JSON.stringify(status[0].sourceBranch));`
 }
 
 for (const r of results) process.stdout.write(`${r.ok ? "ok  " : "FAIL"} ${r.kind.padEnd(9)} ${r.runtime.padEnd(18)} ${r.out}\n`);
-process.stdout.write(`\nsmoke: ${results.filter((r) => r.ok).length} of ${results.length} checks passed (minimum Node ${pkg.engines.node} was not available on this machine)\n`);
+process.stdout.write(`\nsmoke: ${results.filter((r) => r.ok).length} of ${results.length} checks passed (declared Node floor: ${pkg.engines.node}; run it with that version to check the floor)\n`);
 process.exit(results.length > 0 && results.every((r) => r.ok) ? 0 : 1);

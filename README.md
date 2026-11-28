@@ -15,7 +15,7 @@ DoltLite is SQLite with Dolt-style version control (branches, commits, merges) e
 npm install doltlite-workspace @dolthub/doltlite
 ```
 
-`@dolthub/doltlite` is a peer dependency (verified with `0.51.15`; any newer 0.x version is accepted and checked at run time, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0`. Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
+`@dolthub/doltlite` is a peer dependency (verified with `0.51.15`; any newer 0.x version is accepted and checked at run time, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0` (the test suite and the smoke test pass on 22.12.0 and on 24). Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
 
 > **Bun is not supported.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`). It is reproducible with the driver alone and does not happen on Node. Details: [docs/BUN_CRASH.md](docs/BUN_CRASH.md).
 
@@ -200,7 +200,7 @@ An app may use only part of a database. Nothing special is needed: attach it, qu
 The package is **ESM-only** and has no top-level `await`, so:
 
 - **ESM:** `import { Workspace } from "doltlite-workspace"`.
-- **CommonJS on Node >= 22.12:** `const { Workspace } = require("doltlite-workspace")` works. On any Node, `const { Workspace } = await import("doltlite-workspace")` works from CommonJS.
+- **CommonJS on Node >= 22.12:** `const { Workspace } = require("doltlite-workspace")` works. On Node 22.12 through 22.x Node prints an `ExperimentalWarning` for `require()` of an ES module (harmless, and gone in newer Node versions); `await import()` never warns. On any Node, `const { Workspace } = await import("doltlite-workspace")` works from CommonJS.
 - **TypeScript** needs `"moduleResolution": "node16"`, `"nodenext"` or `"bundler"` to resolve the exports and the `doltlite-workspace/hints` subpath; a `typesVersions` entry helps the old `node10` mode find the hints types.
 
 Why not a dual build: the library keeps process-wide state (the write mutex, in a registry on `globalThis` under `Symbol.for('doltlite-workspace.registry')`), and two builds loaded side by side would keep two separate mutexes. The registry carries a format version and throws if an incompatible copy is found.
