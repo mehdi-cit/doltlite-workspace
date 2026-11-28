@@ -14,12 +14,20 @@
       "types": "./dist/hints/index.d.ts",
       "import": "./dist/hints/index.js",
       "default": "./dist/hints/index.js"
+    },
+    "./mapper": {
+      "types": "./dist/mapper/index.d.ts",
+      "import": "./dist/mapper/index.js",
+      "default": "./dist/mapper/index.js"
     }
   },
   "typesVersions": {
     "*": {
       "hints": [
         "dist/hints/index.d.ts"
+      ],
+      "mapper": [
+        "dist/mapper/index.d.ts"
       ]
     }
   },

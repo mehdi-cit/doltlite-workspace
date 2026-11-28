@@ -140,3 +140,8 @@ Every behavior-defining decision D1 to D41 appears above or in an earlier table,
 ## createDatabase (DEVIATIONS 33)
 
 `test/integration/create-database.test.ts` (14 tests): schema committed and visible in a sandbox, no-schema database attachable and not dirty, commit message and committer, no leftover files, odd paths, standalone use, FILE_EXISTS and every refusal, a failing schema leaving nothing behind, two creators racing, and the never-committed hand-made file looking dirty. `examples/ts/05-create-database.ts` and its `.mjs` twin run in `test/examples`.
+
+## Mapper (DEVIATIONS 34)
+
+`test/unit/mapper-read.test.ts` (compose: classes, `Map`/`Set`/array/custom containers, identity map, lookups, links, cycles, orphans, declarative fields, converters round trip, `defineMapping` validation), `mapper-write.test.ts` (diff: only changed columns, several tables per object, new keys and foreign keys, cascades, moves, hidden rows never deleted, `known`, imports with `existing` and `scope`, link rows, errors) and `mapper-merge-order-sql.test.ts` (merge conflicts, table ordering, `toSql` quoting and binding, serialization, and the independence test). `test/smoke/run-smoke.mjs` imports `doltlite-workspace/mapper` from the packed package in a CommonJS and an ESM consumer. `test/examples/realistic.test.ts` runs `examples/realistic` end to end: integrity checks, hidden data untouched (raw reads), idempotent second start, failing statement, peer conflict, conflicting import, hostile price list, and runs of the built example with plain `node`.
+

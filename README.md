@@ -230,13 +230,17 @@ An app may use only part of a database. Nothing special is needed: attach it, qu
 
 `import { enableHints } from "doltlite-workspace/hints"` gives advisory conflict-risk hints: which tables or rows other workspaces' sandboxes (or the source) have also changed. Hints never block anything; `previewMerge` and `mergeBack` remain the authority. **Table-level hints can be false alarms** (same table, different rows), and "source moved" hints may name tables your app ignores. Same-process workspaces are notified instantly; other processes are detected only with the opt-in `watch({ intervalMs })`.
 
+## Mapper (optional module)
+
+`import { defineMapping, compose, diff, merge, order, toSql } from "doltlite-workspace/mapper"` is a generic, two-way mapper between rows and arbitrary TypeScript objects (classes, `Map`, `Set`, value objects, cycles), written to stand on its own: it knows nothing of DoltLite or this library's other parts. `compose` builds your objects from rows (queries, a subset, another database, JSON) and `diff` turns the edited objects back into a neutral **change set** (inserts, updates with only the changed columns, deletes) that you can `merge` with others, `order` safely and optionally turn into parameterized SQL with `toSql` to run in a workspace sandbox. See [`src/mapper/README.md`](src/mapper/README.md) and the realistic example below.
+
 ## Using the package from CommonJS and TypeScript
 
 The package is **ESM-only** and has no top-level `await`, so:
 
 - **ESM:** `import { Workspace } from "doltlite-workspace"`.
 - **CommonJS on Node >= 22.12:** `const { Workspace } = require("doltlite-workspace")` works. On Node 22.12 through 22.x Node prints an `ExperimentalWarning` for `require()` of an ES module (harmless, and gone in newer Node versions); `await import()` never warns. On any Node, `const { Workspace } = await import("doltlite-workspace")` works from CommonJS.
-- **TypeScript** needs `"moduleResolution": "node16"`, `"nodenext"` or `"bundler"` to resolve the exports and the `doltlite-workspace/hints` subpath; a `typesVersions` entry helps the old `node10` mode find the hints types.
+- **TypeScript** needs `"moduleResolution": "node16"`, `"nodenext"` or `"bundler"` to resolve the exports and the `doltlite-workspace/hints` and `doltlite-workspace/mapper` subpaths; a `typesVersions` entry helps the old `node10` mode find the hints and mapper types.
 
 Why not a dual build: the library keeps process-wide state (the write mutex, in a registry on `globalThis` under `Symbol.for('doltlite-workspace.registry')`), and two builds loaded side by side would keep two separate mutexes. The registry carries a format version and throws if an incompatible copy is found.
 
@@ -251,6 +255,7 @@ Five short runnable scripts show the flows that are easiest to get wrong. Each e
 | [`03-crash-recovery.ts`](examples/ts/03-crash-recovery.ts) | [`.mjs`](examples/03-crash-recovery.mjs) | A process dies mid-work; a new one resumes the same sandbox with `resume: true` and finishes the job. |
 | [`04-agent.ts`](examples/ts/04-agent.ts) | [`.mjs`](examples/04-agent.mjs) | Handing a workspace to an agent: `WORKSPACE_AGENT_GUIDE`, `describe()`, the guard refusing escape attempts, reviewing the agent's work before you merge. |
 | [`05-create-database.ts`](examples/ts/05-create-database.ts) | [`.mjs`](examples/05-create-database.mjs) | An app creates its own small databases on first start (create if missing, a bad schema leaving nothing behind) and then works on them through a workspace. |
+| [`realistic/`](examples/realistic/) | (TypeScript only) | A small application: three databases created if missing (one exposed only as a read-only subset through two queries), two independent object graphs plus a JSON import mapped with the mapper, one safe write-back with an integrity proof. |
 
 Build the package first, then run a script with plain `node`. No extra tool is needed, because Node strips the types itself:
 
@@ -262,7 +267,7 @@ node examples/01-quick-tour.mjs                                  # the JavaScrip
 npm run typecheck:examples                                       # strict type check of the TypeScript examples
 ```
 
-The examples are part of the test suite (`test/examples`: type check plus a run of every script on both variants), so they cannot go stale.
+The examples are part of the test suite (`test/examples`: type check plus a run of every script on both variants, and `realistic.test.ts` for the application), so they cannot go stale.
 
 ## Development
 

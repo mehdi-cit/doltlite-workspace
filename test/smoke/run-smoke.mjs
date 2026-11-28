@@ -61,6 +61,14 @@ try {
 const path = require("node:path");
 const { Workspace, WORKSPACE_AGENT_GUIDE, toJsonValue } = require("doltlite-workspace");
 const { enableHints } = require("doltlite-workspace/hints");
+const probe = (m) => {
+    const mapping = m.defineMapping({ entities: { t: { source: "t", key: ["id"], fields: { id: "id", v: "v" }, target: { db: "d", table: "t" } } } });
+    const { roots, snapshot } = m.compose(mapping, { t: [{ id: 1, v: "a" }] });
+    roots.t[0].v = "b";
+    const sql = m.toSql(m.order(m.diff(mapping, snapshot, roots), [mapping]));
+    if (sql.length !== 1 || !sql[0].sql.startsWith("UPDATE")) throw new Error("mapper check failed " + JSON.stringify(sql));
+  };
+probe(require("doltlite-workspace/mapper"));
 (async () => {
   const viaImport = await import("doltlite-workspace");
   if (viaImport.Workspace !== Workspace) throw new Error("require() and import() returned different copies");
@@ -81,6 +89,15 @@ const { enableHints } = require("doltlite-workspace/hints");
       body: `
 import { Workspace, WORKSPACE_AGENT_GUIDE, toJsonValue } from "doltlite-workspace";
 import { enableHints } from "doltlite-workspace/hints";
+import * as mapper from "doltlite-workspace/mapper";
+const probe = (m) => {
+  const mapping = m.defineMapping({ entities: { t: { source: "t", key: ["id"], fields: { id: "id", v: "v" }, target: { db: "d", table: "t" } } } });
+  const { roots, snapshot } = m.compose(mapping, { t: [{ id: 1, v: "a" }] });
+  roots.t[0].v = "b";
+  const sql = m.toSql(m.order(m.diff(mapping, snapshot, roots), [mapping]));
+  if (sql.length !== 1 || !sql[0].sql.startsWith("UPDATE")) throw new Error("mapper check failed " + JSON.stringify(sql));
+};
+probe(mapper);
 const ws = new Workspace({ busyTimeoutMs: 1000, defaultSourceBranch: "main" });
 await ws.attachInstance("a", process.argv[2]);
 const status = await ws.status();
