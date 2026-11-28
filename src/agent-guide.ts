@@ -19,6 +19,12 @@ and mergeBack is all or nothing across every instance.
 - You only touch the tables you need. Tables you never write pass through every operation
   unchanged.
 
+## If you were given an agent view
+The developer may give you the object returned by agentView() instead of the workspace.
+It has queryInstance, executeInstance, describe, listInstances, status, diff, log,
+saveWork, previewMerge, previewSync and syncFromSource. It has no mergeBack: when your work
+is saved and previewMerge reports clean: true, tell the developer it is ready to merge.
+
 ## Reading the situation
 - describe() returns the sandbox name, the prefix and the status of every instance in one
   call. Start here.

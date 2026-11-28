@@ -7,8 +7,12 @@ import { makeTempDir } from "../support/tmp.js";
 import { branchHead, branches, rows } from "../support/inspect.js";
 import { openDb } from "../support/driver.js";
 import * as lib from "../../src/index.js";
-import { DoltLiteInstance, LibraryError, Workspace, WorkspaceOperationError, createDatabase, doltliteAdapter } from "../../src/index.js";
+import {
+  DoltLiteInstance, LibraryError, Workspace, WorkspaceOperationError, compactDatabase, createDatabase, deleteSandboxes, doltliteAdapter,
+  listSandboxes, type MergeValidationView, type MergeValidator
+} from "../../src/index.js";
 import { LIBRARY_ERROR_CODES } from "../../src/errors.js";
+import { TEST_HOOK } from "../../src/internal/test-hooks.js";
 import * as mapper from "../../src/mapper/index.js";
 import { boolean01, compose, converter, defineMapping, diff, field, merge, order, toSql, type ChangeSet } from "../../src/mapper/index.js";
 
@@ -30,7 +34,7 @@ describe("GUIDE.md names everything", () => {
     for (const name of Object.keys(lib)) expect(guide, `export ${name}`).toContain(name);
   });
 
-  it("mentions every library error code and every mapper export and mapper error code", () => {
+  it("mentions every library error code, every mapper export and mapper error code, and every WorkspaceOperationError field", () => {
     for (const code of LIBRARY_ERROR_CODES) expect(guide, `code ${code}`).toContain(code);
     for (const name of Object.keys(mapper)) {
       if (["quoteIdentifier", "dependenciesOf", "ValidationError"].includes(name)) continue; // small helpers, covered by the mapper README
@@ -39,6 +43,7 @@ describe("GUIDE.md names everything", () => {
     for (const code of ["INVALID_MAPPING", "MISSING_SOURCE", "MISSING_KEY", "ORPHAN_ROW", "DUPLICATE_ROW", "DANGLING_REFERENCE", "VALIDATION_FAILED", "INVALID_VALUE", "DEPENDENCY_CYCLE"]) {
       expect(guide, `mapper code ${code}`).toContain(code);
     }
+    for (const f of ["operation", "outcomes", "reports", "partial", "problems"]) expect(guide).toContain(`\`${f}\``);
   });
 
   it("every in-page link points at a heading that exists", () => {
@@ -51,7 +56,7 @@ describe("GUIDE.md names everything", () => {
 const committer = { name: "Guide Test", email: "guide@example.invalid" };
 
 describe("GUIDE.md section 3: the first program", () => {
-  it("creates if missing (twice is fine), edits two databases, merges all or nothing", async () => {
+  it("creates if missing (twice is fine), edits two databases, merges all or nothing; section 8.A's query fits the schema", async () => {
     const dir = makeTempDir("dlw-guide-");
     async function ensure(file: string, schema: string): Promise<void> {
       try {
@@ -63,7 +68,7 @@ describe("GUIDE.md section 3: the first program", () => {
     const catalog = path.join(dir, "catalog.db");
     const billing = path.join(dir, "billing.db");
     for (let i = 0; i < 2; i++) {
-      await ensure(catalog, "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL, price_cents INTEGER NOT NULL);");
+      await ensure(catalog, "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL, price_cents INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);");
       await ensure(billing, "CREATE TABLE invoices(id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, total_cents INTEGER NOT NULL);");
     }
     const ws = new Workspace({ defaultSourceBranch: "main", committer });
@@ -72,36 +77,34 @@ describe("GUIDE.md section 3: the first program", () => {
       await ws.attachInstance("billing", billing);
       await ws.executeInstance("catalog", "INSERT INTO products(name, price_cents) VALUES (?, ?)", ["Anvil", 1000]);
       await ws.executeInstance("billing", "INSERT INTO invoices(customer_id, total_cents) VALUES (?, ?)", ["cust-0001", 1000]);
-      const found = await ws.queryInstance("catalog", "SELECT id, name FROM products ORDER BY id");
+      const found = (await ws.queryInstance("catalog", "SELECT id, name FROM products ORDER BY id")) as { id: number; name: string }[];
       expect(found).toEqual([{ id: 1, name: "Anvil" }]);
       await ws.saveWork("first product and invoice");
-      const preview = await ws.previewMerge();
-      expect(preview.clean).toBe(true);
       await ws.mergeBack();
       await ws.destroy();
     } catch (error) {
+      if (error instanceof WorkspaceOperationError && error.partial) throw error;
       await ws.destroy({ discard: true }).catch(() => undefined);
       throw error;
     }
-    expect(rows(catalog, "main", "SELECT name FROM products")).toEqual([{ name: "Anvil" }]);
+    expect(rows(catalog, "main", "SELECT id, name, price_cents FROM products WHERE active = 1")).toEqual([{ id: 1, name: "Anvil", price_cents: 1000 }]);
     expect(rows(billing, "main", "SELECT total_cents FROM invoices")).toEqual([{ total_cents: 1000 }]);
   });
 });
 
-/** The helper of section 7.1 */
-class ConflictError extends Error { readonly preview: unknown; constructor(preview: unknown) { super("the merge would conflict"); this.preview = preview; } }
-async function inWorkspace<T>(files: { [id: string]: string }, message: string, work: (ws: Workspace) => Promise<T>): Promise<T> {
+/** The helper of section 7.1 (plus a test-only `setup` seam). */
+async function inWorkspace<T>(files: { [id: string]: string }, message: string, work: (ws: Workspace) => Promise<T>, validate?: MergeValidator, setup?: (ws: Workspace) => void): Promise<T> {
   const ws = new Workspace({ defaultSourceBranch: "main", committer });
+  setup?.(ws);
   try {
     for (const [id, file] of Object.entries(files)) await ws.attachInstance(id, file);
     const result = await work(ws);
     await ws.saveWork(message);
-    const preview = await ws.previewMerge();
-    if (!preview.clean) throw new ConflictError(preview);
-    await ws.mergeBack();
+    await ws.mergeBack(validate === undefined ? {} : { validate });
     await ws.destroy();
     return result;
   } catch (error) {
+    if (error instanceof WorkspaceOperationError && error.partial) throw error;
     await ws.destroy({ discard: true }).catch(() => undefined);
     throw error;
   }
@@ -114,7 +117,12 @@ async function twoDbs(): Promise<{ crm: string; orders: string }> {
   return { crm, orders };
 }
 
-describe("GUIDE.md section 7: life cycles", () => {
+function peerCommit(file: string, sql: string): void {
+  const peer = openDb(file, "main");
+  try { peer.exec(sql); peer.prepare("SELECT dolt_commit('-Am', ?)").get("peer"); } finally { peer.close(); }
+}
+
+describe("GUIDE.md sections 5 to 7: merging and life cycles", () => {
   it("7.1 inWorkspace merges on success and leaves the real data untouched on failure", async () => {
     const files = await twoDbs();
     await inWorkspace(files, "add", async (ws) => { await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES (?, ?)", ["cust-0001", "Customer One"]); });
@@ -128,15 +136,101 @@ describe("GUIDE.md section 7: life cycles", () => {
     expect(branches(files.crm).map((b) => b.name)).toEqual(["main"]);
   });
 
-  it("7.1 a peer's conflicting change is a ConflictError, nothing merged", async () => {
+  it("7.1 a peer's conflicting change blocks the merge (not partial); the sandboxes are discarded, nothing merged", async () => {
     const files = await twoDbs();
     await inWorkspace(files, "seed", async (ws) => { await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES (?, ?)", ["cust-0001", "Customer One"]); });
-    await expect(inWorkspace(files, "mine", async (ws) => {
+    const err = await inWorkspace(files, "mine", async (ws) => {
       await ws.executeInstance("crm", "UPDATE customers SET tier = 'pro' WHERE id = ?", ["cust-0001"]);
-      const peer = openDb(files.crm, "main"); // a peer changes the same row on main meanwhile
-      try { peer.exec("UPDATE customers SET tier = 'enterprise' WHERE id = 'cust-0001'"); peer.prepare("SELECT dolt_commit('-Am', ?)").get("peer"); } finally { peer.close(); }
-    })).rejects.toBeInstanceOf(ConflictError);
+      peerCommit(files.crm, "UPDATE customers SET tier = 'enterprise' WHERE id = 'cust-0001'");
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WorkspaceOperationError);
+    expect((err as WorkspaceOperationError).partial).toBe(false);
+    expect((err as WorkspaceOperationError).reports.find((r) => r.instanceId === "crm")?.dataConflicts[0]?.table).toBe("customers");
     expect(rows(files.crm, "main", "SELECT tier FROM customers")).toEqual([{ tier: "enterprise" }]);
+    expect(branches(files.crm).map((b) => b.name)).toEqual(["main"]);
+  });
+
+  it("6/7.1 after a partial merge the helper keeps the sandboxes, and mergeBack finishes the job", async () => {
+    const files = await twoDbs();
+    let kept: Workspace | undefined;
+    const err = await inWorkspace(files, "two", async (ws) => {
+      await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES (?, ?)", ["cust-0001", "One"]);
+      await ws.executeInstance("orders", "INSERT INTO orders(customer_id, status) VALUES (?, 'new')", ["cust-0001"]);
+    }, undefined, (ws) => {
+      kept = ws;
+      (ws as unknown as Record<symbol, unknown>)[TEST_HOOK] = (p: string) => { if (p === "beforeCommit:orders") throw new Error("disk hiccup"); };
+    }).catch((e: unknown) => e);
+    expect((err as WorkspaceOperationError).partial).toBe(true);
+    const ws = kept as Workspace;
+    (ws as unknown as Record<symbol, unknown>)[TEST_HOOK] = () => undefined;
+    expect((await ws.mergeBack()).map((o) => o.status)).toEqual(["skipped", "succeeded"]);
+    await ws.destroy();
+    expect(rows(files.orders, "main", "SELECT customer_id FROM orders")).toEqual([{ customer_id: "cust-0001" }]);
+  });
+
+  it("6/10 the validate hook catches a reference a peer broke without any conflict", async () => {
+    const files = await twoDbs();
+    await inWorkspace(files, "seed", async (ws) => { await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES (?, ?)", ["cust-0042", "N"]); });
+    const validate = async (view: MergeValidationView) => {
+      const customers = new Set(((await view.query("crm", "SELECT id FROM customers")) as { id: string }[]).map((r) => r.id));
+      const orders = (await view.query("orders", "SELECT id, customer_id FROM orders")) as { id: number; customer_id: string }[];
+      return orders.filter((o) => !customers.has(o.customer_id)).map((o) => `order ${o.id} refers to the missing customer ${o.customer_id}`);
+    };
+    const err = await inWorkspace(files, "order", async (ws) => {
+      await ws.executeInstance("orders", "INSERT INTO orders(id, customer_id, status) VALUES (7, ?, 'new')", ["cust-0042"]);
+      peerCommit(files.crm, "DELETE FROM customers WHERE id = 'cust-0042'");
+    }, validate).catch((e: unknown) => e);
+    expect((err as WorkspaceOperationError).problems).toEqual(["order 7 refers to the missing customer cust-0042"]);
+    expect(rows(files.orders, "main", "SELECT count(*) AS n FROM orders")[0]?.n).toBe(0);
+  });
+
+  it("6 conflict rows: in a merge-back preview our_* is the source and their_* the sandbox; a row resolution uses its key", async () => {
+    const files = await twoDbs();
+    await inWorkspace(files, "seed", async (ws) => { await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES (?, ?)", ["cust-0001", "One"]); });
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("crm", files.crm);
+      await ws.executeInstance("crm", "UPDATE customers SET tier = 'mine' WHERE id = 'cust-0001'");
+      await ws.saveWork("mine");
+      peerCommit(files.crm, "UPDATE customers SET tier = 'theirs' WHERE id = 'cust-0001'");
+      const preview = await ws.previewMerge({ includeRows: true, rowLimit: 20 });
+      const row = preview.instances[0]?.dataConflicts[0]?.rows?.[0] as Record<string, unknown>;
+      expect([row.base_tier, row.our_tier, row.their_tier, row.our_diff_type]).toEqual(["free", "theirs", "mine", "modified"]);
+      await ws.mergeBack({ resolutions: { crm: { tables: { customers: { rows: [{ pk: { id: "cust-0001" }, take: "sandbox" }] } } } } });
+      expect(rows(files.crm, "main", "SELECT tier FROM customers")).toEqual([{ tier: "mine" }]);
+    } finally {
+      await ws.destroy({ discard: true });
+    }
+  });
+
+  it("5 the workspace stays usable after mergeBack, and parallel calls are safe", async () => {
+    const files = await twoDbs();
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("crm", files.crm);
+      await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES ('cust-0001', 'One')");
+      await ws.saveWork("one");
+      await ws.mergeBack();
+      expect((await ws.status())[0]?.behindSource).toBeGreaterThan(0);
+      await Promise.all([2, 3, 4, 5].map((n) => ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES (?, 'N')", [`cust-000${n}`])));
+      await ws.saveWork("more");
+      expect((await ws.mergeBack()).map((o) => o.status)).toEqual(["succeeded"]);
+      expect(rows(files.crm, "main", "SELECT count(*) AS n FROM customers")[0]?.n).toBe(5);
+    } finally {
+      await ws.destroy();
+    }
+  });
+
+  it("6 refusals throw from previewMerge instead of returning clean: false", async () => {
+    const files = await twoDbs();
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("crm", files.crm);
+      await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES ('cust-0001', 'One')");
+      await expect(ws.previewMerge()).rejects.toMatchObject({ code: "UNSAVED_WORK" });
+    } finally {
+      await ws.destroy({ discard: true });
+    }
   });
 
   it("7.2 review before merge: diff and preview first, reject discards, approve merges", async () => {
@@ -147,11 +241,84 @@ describe("GUIDE.md section 7: life cycles", () => {
       await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES (?, ?)", [approved ? "cust-0002" : "cust-0001", "Name"]);
       await ws.saveWork("proposed changes");
       const changes = await ws.diff({ includeRows: true, limit: 50 });
-      const preview = await ws.previewMerge();
+      const preview = await ws.previewMerge({ includeRows: true });
       expect(changes[0]?.tables.map((t) => t.name)).toEqual(["customers"]);
       if (approved && preview.clean) { await ws.mergeBack(); await ws.destroy(); } else await ws.destroy({ discard: true });
     }
-    expect(rows(files.crm, "main", "SELECT id FROM customers")).toEqual([{ id: "cust-0002" }]); // only the approved one
+    expect(rows(files.crm, "main", "SELECT id FROM customers")).toEqual([{ id: "cust-0002" }]);
+  });
+
+  it("7.4 runJob: resumes the sandbox a crashed run left, finishes, records done, and does nothing when done", async () => {
+    type JobState = "started" | "merged" | "done";
+    interface Job { id: string; sandboxBranchName: string; files: Record<string, string>; sourceBranch: string; state: JobState }
+    async function runJob(job: Job, work: (ws: Workspace) => Promise<void>, save: (job: Job) => Promise<void>): Promise<void> {
+      if (job.state === "done") return;
+      const ws = new Workspace({ defaultSourceBranch: job.sourceBranch, sandboxBranchName: job.sandboxBranchName, committer });
+      for (const [id, file] of Object.entries(job.files)) {
+        try {
+          await ws.attachInstance(id, file);
+        } catch (error) {
+          if (!(error instanceof LibraryError) || error.code !== "SANDBOX_EXISTS") throw error;
+          await ws.attachInstance(id, file, { resume: true });
+        }
+      }
+      if (job.state === "started") {
+        await work(ws);
+        await ws.saveWork(`job ${job.id}`);
+        await ws.mergeBack();
+        await save({ ...job, state: "merged" });
+      }
+      await ws.destroy();
+      await save({ ...job, state: "done" });
+    }
+    const files = await twoDbs();
+    let stored: Job = { id: "4711", sandboxBranchName: "ws-job-4711", files, sourceBranch: "main", state: "started" };
+    const save = async (j: Job) => { stored = j; };
+    const work = async (ws: Workspace) => {
+      await ws.executeInstance("crm", "INSERT INTO customers(id, name) VALUES ('cust-0001', 'One') ON CONFLICT(id) DO UPDATE SET name = excluded.name");
+    };
+    // a crashed run left its sandbox on crm, with the work already saved once
+    const db = openDb(files.crm, "main");
+    try { db.prepare("SELECT dolt_branch('ws-job-4711')").get(); } finally { db.close(); }
+    const sb = openDb(files.crm, "ws-job-4711");
+    try { sb.exec("INSERT INTO customers(id, name) VALUES ('cust-0001', 'One')"); sb.prepare("SELECT dolt_commit('-Am', 'before the crash')").get(); } finally { sb.close(); }
+
+    await runJob(stored, work, save);
+    expect(stored.state).toBe("done");
+    expect(rows(files.crm, "main", "SELECT id, name FROM customers")).toEqual([{ id: "cust-0001", name: "One" }]); // the work ran twice, harmlessly
+    for (const f of [files.crm, files.orders]) expect(branches(f).map((b) => b.name)).toEqual(["main"]);
+    const head = branchHead(files.crm, "main");
+    await runJob(stored, work, save);
+    expect(branchHead(files.crm, "main")).toBe(head);
+  });
+
+  it("7.8 housekeeping: leftovers listed, safe ones deleted, live ones kept, then compacted", async () => {
+    const files = await twoDbs();
+    const db = openDb(files.crm, "main");
+    try { db.prepare("SELECT dolt_branch('ws-dead')").get(); db.prepare("SELECT dolt_branch('ws-live-job')").get(); } finally { db.close(); }
+    const live = new Set(["ws-live-job"]);
+    const leftovers = (await listSandboxes(files.crm)).filter((x) => !live.has(x.name));
+    expect(leftovers.map((x) => x.name)).toEqual(["ws-dead"]);
+    expect(await deleteSandboxes(files.crm, leftovers.map((x) => x.name))).toEqual([{ name: "ws-dead", status: "deleted" }]);
+    expect(await compactDatabase(files.crm)).toMatch(/chunks/);
+    expect(branches(files.crm).map((b) => b.name)).toEqual(["main", "ws-live-job"]);
+  });
+
+  it("7.7/13 agentView: the agent works and saves, sees no paths and cannot merge; the host merges", async () => {
+    const files = await twoDbs();
+    const ws = new Workspace({ defaultSourceBranch: "main", committer: { name: "Agent 1", email: "agent1@example.invalid" } });
+    try {
+      await ws.attachInstance("crm", files.crm);
+      const agentApi = ws.agentView();
+      await agentApi.executeInstance("crm", "INSERT INTO customers(id, name) VALUES ('cust-0001', 'One')");
+      await agentApi.saveWork("agent work");
+      expect(JSON.stringify(await agentApi.describe())).not.toContain("crm.db");
+      expect("mergeBack" in agentApi).toBe(false);
+      await ws.mergeBack();
+      expect(rows(files.crm, "main", "SELECT id FROM customers")).toEqual([{ id: "cust-0001" }]);
+    } finally {
+      await ws.destroy({ discard: true });
+    }
   });
 
   it("6 retrying helper retries only retryable errors", async () => {
@@ -271,7 +438,7 @@ describe("GUIDE.md section 8: connecting a domain model", () => {
     await inWorkspace({ orders: file }, "events", async (ws) => {
       const change = merge(events.map(fromOrderPlaced));
       const steps = order(change, [], [{ table: { db: "orders", table: "order_lines" }, after: { db: "orders", table: "orders" } }]);
-      expect(steps.map((s) => s.table).slice(0, 2)).toEqual(["orders", "orders"]); // parents first
+      expect(steps.map((s) => s.table).slice(0, 2)).toEqual(["orders", "orders"]);
       for (const s of toSql(steps)) await ws.executeInstance(s.db, s.sql, s.params);
     });
     expect(rows(file, "main", "SELECT count(*) AS n FROM order_lines")[0]?.n).toBe(3);
@@ -280,20 +447,30 @@ describe("GUIDE.md section 8: connecting a domain model", () => {
 });
 
 describe("GUIDE.md section 16: the skeleton and section 11: verification", () => {
-  it("runTask merges on approval, rejects with no change, and verify reads the real branch with a standalone instance", async () => {
+  it("startup cleans leftovers; runTask merges on approval, rejects with no change, refuses broken references; verify reads the real branch", async () => {
     const files = await twoDbs();
+    const db = openDb(files.crm, "main");
+    try { db.prepare("SELECT dolt_branch('ws-crashed')").get(); } finally { db.close(); }
+    await deleteSandboxes(files.crm, (await listSandboxes(files.crm)).map((x) => x.name)); // the startup step
+    expect(branches(files.crm).map((b) => b.name)).toEqual(["main"]);
+
+    async function references(view: MergeValidationView): Promise<string[]> {
+      const customers = new Set(((await view.query("crm", "SELECT id FROM customers")) as { id: string }[]).map((r) => r.id));
+      const orders = (await view.query("orders", "SELECT id, customer_id FROM orders")) as { id: number; customer_id: string }[];
+      return orders.filter((o) => !customers.has(o.customer_id)).map((o) => `order ${o.id} refers to the missing customer ${o.customer_id}`);
+    }
     async function runTask(task: (ws: Workspace) => Promise<void>, approve: (summary: unknown) => Promise<boolean> | boolean = () => true): Promise<"merged" | "rejected"> {
       const ws = new Workspace({ defaultSourceBranch: "main", committer });
       try {
         for (const [id, file] of Object.entries(files)) await ws.attachInstance(id, file);
         await task(ws);
         await ws.saveWork("task");
-        const summary = { diff: await ws.diff(), preview: await ws.previewMerge() };
-        if (!summary.preview.clean || !(await approve(summary))) { await ws.destroy({ discard: true }); return "rejected"; }
-        await ws.mergeBack();
+        if (!(await approve({ diff: await ws.diff(), log: await ws.log() }))) { await ws.destroy({ discard: true }); return "rejected"; }
+        await ws.mergeBack({ validate: references });
         await ws.destroy();
         return "merged";
       } catch (error) {
+        if (error instanceof WorkspaceOperationError && error.partial) throw error;
         await ws.destroy({ discard: true }).catch(() => undefined);
         throw error;
       }
@@ -305,6 +482,7 @@ describe("GUIDE.md section 16: the skeleton and section 11: verification", () =>
     expect(await runTask(add("cust-0001"), () => false)).toBe("rejected");
     expect(rows(files.crm, "main", "SELECT count(*) AS n FROM customers")[0]?.n).toBe(0);
     expect(await runTask(add("cust-0001"))).toBe("merged");
+    await expect(runTask(async (ws) => { await ws.executeInstance("orders", "INSERT INTO orders(customer_id, status) VALUES ('cust-9999', 'new')"); })).rejects.toThrow(/missing customer cust-9999/);
     const real = new DoltLiteInstance(files.crm, doltliteAdapter, { branch: "main" });
     try { expect(await real.query("SELECT id, tier FROM customers ORDER BY id")).toEqual([{ id: "cust-0001", tier: "free" }]); } finally { await real.close(); }
     for (const f of [files.crm, files.orders]) expect(branches(f).map((b) => b.name)).toEqual(["main"]);

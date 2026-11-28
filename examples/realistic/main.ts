@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DoltLiteInstance, Workspace, doltliteAdapter } from "doltlite-workspace";
+import { DoltLiteInstance, Workspace, WorkspaceOperationError, doltliteAdapter } from "doltlite-workspace";
 import { compose, diff, merge, rowsInserted } from "doltlite-workspace/mapper";
 import type { SqlStatement } from "doltlite-workspace/mapper";
 import { ensureDatabases, type DatabaseFiles } from "./databases.ts";
@@ -96,7 +96,9 @@ export async function run(options: RunOptions = {}): Promise<RunResult> {
       log(`all ${checks.length} integrity checks passed`);
       return { files, created, checks, statements: statements.length, counts: plan.counts };
     } catch (error) {
-      await ws.destroy({ discard: true }).catch(() => undefined); // sandboxes are dropped; the sources were never changed
+      // a merge that committed some databases and failed on others must be finished, not thrown away: keep the sandboxes
+      if (error instanceof WorkspaceOperationError && error.partial) throw error;
+      await ws.destroy({ discard: true }).catch(() => undefined); // nothing was merged: drop the sandboxes, the sources are unchanged
       throw error;
     }
   } finally {

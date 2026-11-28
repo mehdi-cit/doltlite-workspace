@@ -10,13 +10,13 @@ import pkg from "../../package.json" with { type: "json" };
 /** The runtime exports of the package: spec section 5 plus WorkspaceOperationError, LibraryError and createDatabase (added later, DEVIATIONS 33). */
 const EXPECTED_EXPORTS = [
   "DoltLiteInstance", "LibraryError", "WORKSPACE_AGENT_GUIDE", "WORKSPACE_ALLOWED_DOLT_FUNCTIONS", "Workspace",
-  "WorkspaceOperationError", "createDatabase", "doltliteAdapter", "toJsonValue"
+  "WorkspaceOperationError", "createDatabase", "doltliteAdapter", "toJsonValue", "listSandboxes", "deleteSandboxes", "compactDatabase"
 ];
 
 /** Public methods per class (spec section 5). */
 const WORKSPACE_METHODS = [
   "attachInstance", "detachInstance", "getInstance", "queryInstance", "executeInstance", "describe", "listInstances", "status",
-  "diff", "log", "saveWork", "previewMerge", "mergeBack", "previewSync", "syncFromSource", "destroy"
+  "diff", "log", "saveWork", "previewMerge", "mergeBack", "previewSync", "syncFromSource", "destroy", "agentView"
 ];
 const INSTANCE_METHODS = ["query", "execute", "branch", "checkout", "currentBranch", "add", "commit", "merge", "status", "close"];
 

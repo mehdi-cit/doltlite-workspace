@@ -3,6 +3,8 @@ export { Workspace } from "./workspace.js";
 export { DoltLiteInstance } from "./instance.js";
 export type { DoltLiteInstanceOptions } from "./instance.js";
 export { createDatabase } from "./create-database.js";
+export { listSandboxes, deleteSandboxes, compactDatabase } from "./maintenance.js";
+export type { SandboxListOptions, SandboxInfo, DeleteSandboxesOptions, SandboxDeletion } from "./maintenance.js";
 export type { CreateDatabaseOptions } from "./create-database.js";
 export { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 export type { IStatement, IDatabaseConnection, IDatabaseDriverAdapter } from "./adapter/types.js";
@@ -19,6 +21,12 @@ export type {
   RowChoice,
   ResolutionPlan,
   MergeBackOptions,
+  MergeValidationView,
+  MergeValidator,
+  AgentWorkspace,
+  AgentInstanceInfo,
+  AgentInstanceStatus,
+  AgentWorkspaceDescription,
   SyncOptions,
   ConflictReport,
   MergePreview,

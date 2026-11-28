@@ -22,7 +22,27 @@ export interface ResolutionPlan {
     tables?: { [table: string]: Side | { rows: RowChoice[] } };
   };
 }
-export interface MergeBackOptions { force?: boolean; resolutions?: ResolutionPlan }
+/**
+ * What a `mergeBack` validate hook can read: every instance as it WILL be after the merge (the prepared, not yet committed
+ * merge of its source branch, or the source as it is when that instance has nothing to merge), while every file is locked.
+ */
+export interface MergeValidationView {
+  /** The ids of the instances being merged. */
+  readonly instanceIds: readonly string[];
+  /** One read-only statement against one instance's merged state. The guard applies: no writes, no version control. */
+  query(instanceId: string, sql: string, params?: unknown[]): Promise<unknown[]>;
+}
+/** Return (or resolve to) a list of problems to refuse the merge; an empty list or nothing lets it commit. Throwing also refuses it. */
+export type MergeValidator = (view: MergeValidationView) => readonly string[] | void | Promise<readonly string[] | void>;
+export interface MergeBackOptions {
+  force?: boolean;
+  resolutions?: ResolutionPlan;
+  /**
+   * Rules across databases, checked on the merged data with every file locked, just before anything is committed. If it
+   * returns problems (or throws), every instance is rolled back and nothing is committed anywhere.
+   */
+  validate?: MergeValidator;
+}
 export interface SyncOptions { force?: boolean; resolutions?: ResolutionPlan }
 
 export interface ConflictReport {
@@ -87,3 +107,28 @@ export interface InstanceDiff {
 }
 export interface LogOptions { instanceId?: string; limit?: number }
 export interface InstanceLog { instanceId: string; commits: Record<string, unknown>[] }
+
+/** An instance as an agent sees it: no file path. */
+export type AgentInstanceInfo = Omit<InstanceInfo, "filePath">;
+export type AgentInstanceStatus = Omit<InstanceStatus, "filePath">;
+export interface AgentWorkspaceDescription { sandboxBranch: string; sandboxPrefix: string; instances: AgentInstanceStatus[] }
+
+/**
+ * What `Workspace.agentView()` hands to an agent or other untrusted code: work inside the sandboxes, look at the situation, save,
+ * preview and pull the source's changes into the sandboxes. It cannot merge into a source branch, end or discard the workspace,
+ * attach files, reach an instance object, or learn file paths. Those stay with the code that holds the Workspace.
+ */
+export interface AgentWorkspace {
+  readonly sandboxBranch: string;
+  queryInstance(id: string, sql: string, params?: unknown[]): Promise<unknown[]>;
+  executeInstance(id: string, sql: string, params?: unknown[]): Promise<ExecuteResult>;
+  describe(): Promise<AgentWorkspaceDescription>;
+  listInstances(): Promise<AgentInstanceInfo[]>;
+  status(): Promise<AgentInstanceStatus[]>;
+  diff(options?: DiffOptions): Promise<InstanceDiff[]>;
+  log(options?: LogOptions): Promise<InstanceLog[]>;
+  saveWork(message: string): Promise<InstanceOutcome[]>;
+  previewMerge(options?: { includeRows?: boolean; rowLimit?: number }): Promise<MergePreview>;
+  previewSync(options?: { includeRows?: boolean; rowLimit?: number }): Promise<MergePreview>;
+  syncFromSource(options?: SyncOptions): Promise<InstanceOutcome[]>;
+}

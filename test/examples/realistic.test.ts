@@ -123,6 +123,36 @@ describe("examples/realistic: the example application", () => {
     for (const n of NAMES) expect(branches(files[n]).map((b) => b.name)).toEqual(["main"]);
   });
 
+  it("mergeBack's validate hook refuses a merge that would break a reference between databases although nothing conflicts", async () => {
+    const dir = makeTempDir("dlw-real-");
+    const files = await seedOnly(dir);
+    const before = heads(files);
+    let peerHead: unknown;
+    await expect(
+      run({
+        dataDir: dir,
+        log: quiet,
+        hooks: {
+          beforeMerge: (f) => {
+            // a peer deletes cust-0001 on crm's main; order 100 in orders.db still points to it. No row conflicts anywhere.
+            const db = openDb(f.crm, "main");
+            try {
+              db.exec("DELETE FROM addresses WHERE customer_id = 'cust-0001'; DELETE FROM customers WHERE id = 'cust-0001'");
+              db.prepare("SELECT dolt_commit('-Am', ?)").get("peer removes a customer");
+            } finally {
+              db.close();
+            }
+            peerHead = branchHead(f.crm, "main");
+          }
+        }
+      })
+    ).rejects.toThrow(/validate hook.*order 100 refers to the missing customer cust-0001/);
+    expect(branchHead(files.orders, "main")).toBe(before.orders);
+    expect(branchHead(files.catalog, "main")).toBe(before.catalog);
+    expect(branchHead(files.crm, "main")).toBe(peerHead);
+    for (const n of NAMES) expect(branches(files[n]).map((b) => b.name)).toEqual(["main"]);
+  });
+
   it("the merge step refuses an import that contradicts graph B, before anything is written", async () => {
     const dir = makeTempDir("dlw-real-");
     const files = await seedOnly(dir);

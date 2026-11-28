@@ -94,17 +94,26 @@ export class WorkspaceOperationError extends Error {
   readonly operation: string;
   readonly outcomes: InstanceOutcome[];
   readonly reports: ConflictReport[];
+  /**
+   * True when some instances completed and others failed: the files are now in different states (for example a mergeBack
+   * whose commit step failed part-way). Do NOT discard the sandboxes then: run the same call again to finish the rest.
+   */
+  readonly partial: boolean;
+  /** For a mergeBack refused by its `validate` hook: the problems it returned. Empty otherwise. */
+  readonly problems: string[];
 
-  constructor(operation: string, message: string, outcomes: InstanceOutcome[], reports: ConflictReport[] = []) {
+  constructor(operation: string, message: string, outcomes: InstanceOutcome[], reports: ConflictReport[] = [], problems: string[] = []) {
     super(message);
     this.name = "WorkspaceOperationError";
     this.operation = operation;
     this.outcomes = outcomes;
     this.reports = reports;
+    this.partial = outcomes.some((o) => o.status === "succeeded") && outcomes.some((o) => o.status === "failed");
+    this.problems = problems;
   }
 
   /** JSON form without `cause`. */
-  toJSON(): { name: string; message: string; operation: string; outcomes: InstanceOutcome[]; reports: ConflictReport[] } {
-    return { name: this.name, message: this.message, operation: this.operation, outcomes: this.outcomes, reports: this.reports };
+  toJSON(): { name: string; message: string; operation: string; partial: boolean; outcomes: InstanceOutcome[]; reports: ConflictReport[]; problems: string[] } {
+    return { name: this.name, message: this.message, operation: this.operation, partial: this.partial, outcomes: this.outcomes, reports: this.reports, problems: this.problems };
   }
 }

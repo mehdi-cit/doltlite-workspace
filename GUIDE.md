@@ -1,8 +1,8 @@
 # doltlite-workspace: the complete guide
 
-This is one self-contained document for people (and AI assistants) who build server-side TypeScript applications with `doltlite-workspace`. You do not need any other file to use the library well. It covers installing it, every call and error, the flows real applications need (several databases, subsets and views, imports, review before merge, conflicts, crash recovery, agents), and how to connect the library to **your own** domain model, with or without the optional mapper.
+This is one self-contained document for people (and AI assistants) who build server-side TypeScript applications with `doltlite-workspace`. You do not need any other file to use the library well. It covers installing it, every call and error, the flows real applications need (several databases, subsets and views, imports, review before merge, conflicts, crash recovery, agents, housekeeping), and how to connect the library to **your own** domain model, with or without the optional mapper.
 
-Everything here is verified by tests in this repository. Where something depends on the underlying SQLite or DoltLite behavior, the text says so.
+The code in this guide is run by the repository's test suite (`test/examples/guide.test.ts`). Where something depends on the underlying SQLite or DoltLite behavior, the text says so.
 
 ## Contents
 
@@ -27,20 +27,20 @@ Everything here is verified by tests in this repository. Where something depends
 
 ## 1. The idea in one minute
 
-[DoltLite](https://github.com/dolthub/doltlite) is SQLite with Dolt-style version control: a database is **one file** holding tables, full history and branches, and branches/commits/merges are SQL functions. `doltlite-workspace` is a thin ESM TypeScript layer on top of the `@dolthub/doltlite` driver:
+[DoltLite](https://github.com/dolthub/doltlite) is SQLite with Dolt-style version control: a database is **one file** holding tables, full history and branches, and branches, commits and merges are SQL functions. `doltlite-workspace` is a thin ESM TypeScript layer on top of the `@dolthub/doltlite` driver:
 
 - A **workspace** is one unit of work across several database files.
 - Each file is attached as an **instance** with an id you choose (`"crm"`, `"orders"`).
 - Attaching gives every file the same private **sandbox branch**, copied from a **source branch** (usually `main`).
 - You read and write **only the sandbox**. Nothing reaches the real data until you call `mergeBack`.
-- `mergeBack` merges every sandbox into its source branch **all or nothing**: if any database would conflict, none changes.
+- `mergeBack` merges every sandbox into its source branch **all or nothing**: if any database would conflict (or your own `validate` rule says no), none changes.
 - An **execution guard** keeps SQL you run inside the sandbox from escaping it (no switching branches, no commits, no attaching other files).
 
 ```
  createDatabase (once)      attachInstance (each file)         edit              saveWork        previewMerge     mergeBack        destroy
  ┌────────────────┐         ┌──────────────────────────┐    ┌───────────┐     ┌──────────┐    ┌───────────┐    ┌───────────┐   ┌─────────┐
- │ file + schema  │  ───►   │ sandbox branch per file  │ ─► │ SQL in    │ ─►  │ commit   │ ─► │ would it  │ ─► │ all files │ ─► │ delete  │
- │ first commit   │         │ copied from main         │    │ sandbox   │     │ sandboxes│    │ conflict? │    │ or none   │   │ sandbox │
+ │ file + schema  │  ───►   │ sandbox branch per file  │ ─► │ SQL in    │ ─►  │ commit   │ ─► │ optional: │ ─► │ all files │ ─► │ delete  │
+ │ first commit   │         │ copied from main         │    │ sandbox   │     │ sandboxes│    │ review    │    │ or none   │   │ sandbox │
  └────────────────┘         └──────────────────────────┘    └───────────┘     └──────────┘    └───────────┘    └───────────┘   └─────────┘
 ```
 
@@ -61,7 +61,10 @@ npm install doltlite-workspace @dolthub/doltlite
 - The package is **ESM-only** with no top-level `await`:
   - ESM: `import { Workspace } from "doltlite-workspace"`.
   - CommonJS on Node 22.12+: `require("doltlite-workspace")` works (Node 22 prints a harmless `ExperimentalWarning`); `await import(...)` never warns.
-- Two entry points: `doltlite-workspace` (the workspace) and `doltlite-workspace/mapper` (the optional mapper). A third, `doltlite-workspace/hints`, adds advisory conflict hints (section 13).
+- Three entry points:
+  - `doltlite-workspace`: the workspace, `createDatabase` and the housekeeping functions;
+  - `doltlite-workspace/mapper`: the optional mapper (section 8), including `MapperError`;
+  - `doltlite-workspace/hints`: optional, advisory conflict hints (section 13).
 
 TypeScript settings that resolve the package and its subpaths:
 
@@ -88,10 +91,10 @@ Where databases live is up to you. The library never chooses, moves or deletes a
 
 ## 3. Your first program
 
-A complete program: create two databases if missing, change both in sandboxes, merge back, check the result.
+A complete program: create two databases if missing, change both in sandboxes, merge back.
 
 ```ts
-import { LibraryError, Workspace, createDatabase } from "doltlite-workspace";
+import { LibraryError, Workspace, WorkspaceOperationError, createDatabase } from "doltlite-workspace";
 
 const committer = { name: "My App", email: "app@example.invalid" };
 
@@ -104,7 +107,7 @@ async function ensure(file: string, schema: string): Promise<void> {
   }
 }
 
-await ensure("./data/catalog.db", "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL, price_cents INTEGER NOT NULL);");
+await ensure("./data/catalog.db", "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL, price_cents INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);");
 await ensure("./data/billing.db", "CREATE TABLE invoices(id INTEGER PRIMARY KEY, customer_id TEXT NOT NULL, total_cents INTEGER NOT NULL);");
 
 const ws = new Workspace({ defaultSourceBranch: "main", committer });
@@ -116,20 +119,20 @@ try {
   await ws.executeInstance("catalog", "INSERT INTO products(name, price_cents) VALUES (?, ?)", ["Anvil", 1000]);
   await ws.executeInstance("billing", "INSERT INTO invoices(customer_id, total_cents) VALUES (?, ?)", ["cust-0001", 1000]);
 
-  const rows = await ws.queryInstance("catalog", "SELECT id, name FROM products ORDER BY id"); // unknown[]: type it yourself
+  const rows = (await ws.queryInstance("catalog", "SELECT id, name FROM products ORDER BY id")) as { id: number; name: string }[];
 
-  await ws.saveWork("first product and invoice");       // commit every sandbox
-  const preview = await ws.previewMerge();               // changes nothing
-  if (!preview.clean) throw new Error("would conflict: " + JSON.stringify(preview.instances));
-  await ws.mergeBack();                                  // all databases, or none
-  await ws.destroy();                                    // delete the sandbox branches, close connections
+  await ws.saveWork("first product and invoice");   // commit every sandbox
+  await ws.mergeBack();                              // all databases, or none (throws WorkspaceOperationError if blocked)
+  await ws.destroy();                                // delete the sandbox branches, close connections
 } catch (error) {
-  await ws.destroy({ discard: true }).catch(() => undefined); // throw the sandboxes away; the real data was never touched
+  // A mergeBack that committed some files and failed on others must be FINISHED, not thrown away (section 6).
+  if (error instanceof WorkspaceOperationError && error.partial) throw error; // keep the sandboxes; run mergeBack again
+  await ws.destroy({ discard: true }).catch(() => undefined);                  // otherwise nothing was merged: drop the sandboxes
   throw error;
 }
 ```
 
-Remember three things: **parameters for values, `saveWork` before `mergeBack`, and always end the workspace** (`destroy`) in a `finally`/`catch`.
+Remember four things: **parameters for values, `saveWork` before `mergeBack`, always end the workspace, and never discard after a partial merge.**
 
 ---
 
@@ -141,35 +144,38 @@ Remember three things: **parameters for values, `saveWork` before `mergeBack`, a
 |---|---|
 | `defaultSourceBranch` | The branch sandboxes are copied from and merge back into, unless an instance says otherwise. |
 | `sandboxBranchName` | Use this exact sandbox name (must start with the prefix, else `INVALID_SANDBOX_NAME`). Default: a generated `ws-xxxxxxxx`. Needed to resume after a crash. |
-| `sandboxPrefix` | Prefix of sandbox names (default `ws-`). Other tools recognize workspace branches by it. |
+| `sandboxPrefix` | Prefix of sandbox names (default `ws-`). Housekeeping and hints recognize workspace branches by it. |
 | `busyTimeoutMs` | How long the library retries a busy database before giving up (default 5000). |
 | `committer` | `{ name, email? }` recorded on every commit and merge commit. Set it: otherwise history says `doltlite`. |
 
-### Workspace methods
+### Workspace methods (all asynchronous unless marked)
 
 | Call | Does | Returns |
 |---|---|---|
 | `attachInstance(id, path, { sourceBranch?, config?, resume? })` | Resolve the source branch, create the sandbox (or `resume` an existing one). Never creates a file. | `Promise<void>` |
 | `detachInstance(id, { discard? })` / `destroy({ discard? })` | Delete sandbox branch(es), close connections. Refuses with `UNMERGED_WORK` if work would be lost, unless `discard: true`. | `Promise<void>` |
-| `getInstance(id)` | The `DoltLiteInstance` of one file (guarded). | `DoltLiteInstance` |
 | `queryInstance(id, sql, params?)` | One read-only statement. | `Promise<unknown[]>` |
 | `executeInstance(id, sql, params?)` | A write. One call is one atomic unit. | `Promise<{ changes, lastInsertRowid, rows? }>` |
-| `describe()` | Sandbox name, prefix and the status of every instance. | `WorkspaceDescription` |
-| `listInstances()` | `{ id, filePath, sandboxBranch, sourceBranch }` per instance. | `InstanceInfo[]` |
-| `status()` | Per instance: `uncommitted` tables, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`. | `InstanceStatus[]` |
-| `diff({ instanceId?, tables?, includeRows?, includeUncommitted?, limit?, offset?, format? })` | What each sandbox changed relative to its source. | `InstanceDiff[]` |
-| `log({ instanceId?, limit? })` | The sandbox's own commits. | `InstanceLog[]` |
-| `saveWork(message)` | Commit every sandbox (skips an unchanged one; safe to repeat). | `InstanceOutcome[]` |
-| `previewSync()` / `syncFromSource({ force?, resolutions? })` | Pull the source's committed changes into the sandboxes, all or nothing. | `MergePreview` / `InstanceOutcome[]` |
-| `previewMerge()` / `mergeBack({ force?, resolutions? })` | Merge every sandbox into its source, all or nothing. | `MergePreview` / `InstanceOutcome[]` |
+| `describe()` | Sandbox name, prefix and the status of every instance. | `Promise<WorkspaceDescription>` |
+| `listInstances()` | `{ id, filePath, sandboxBranch, sourceBranch }` per instance. | `Promise<InstanceInfo[]>` |
+| `status()` | Per instance: `uncommitted` tables, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`. | `Promise<InstanceStatus[]>` |
+| `diff({ instanceId?, tables?, includeRows?, includeUncommitted?, limit?, offset?, format? })` | What each sandbox changed relative to its source (`format: "patch"` gives SQL patches). Not the mapper's `diff` (section 8). | `Promise<InstanceDiff[]>` |
+| `log({ instanceId?, limit? })` | The sandbox's own commits. | `Promise<InstanceLog[]>` |
+| `saveWork(message)` | Commit every sandbox (skips an unchanged one; safe to repeat). | `Promise<InstanceOutcome[]>` |
+| `previewSync({ includeRows?, rowLimit? })` / `syncFromSource({ force?, resolutions? })` | Pull the source's committed changes into the sandboxes, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
+| `previewMerge({ includeRows?, rowLimit? })` / `mergeBack({ force?, resolutions?, validate? })` | Merge every sandbox into its source, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
+| `agentView()` *(sync)* | A narrowed object to hand to an agent or untrusted code (section 13). | `AgentWorkspace` |
+| `getInstance(id)` *(sync)* | The `DoltLiteInstance` of one attached file. Its `query`/`execute` behave exactly like `queryInstance`/`executeInstance` (guarded); version-control methods on it are refused and `close()` throws `INVALID_ARGUMENT` (end it with `detachInstance`). You rarely need it. | `DoltLiteInstance` |
 
-`MergePreview` is `{ clean: boolean, instances: ConflictReport[] }`. A `ConflictReport` has `instanceId`, `sourceBranch`, `sandboxBranch`, `sourceDirty`, `dataConflicts: { table, count, rows? }[]`, `schemaConflicts` and `constraintViolations`. An `InstanceOutcome` is `{ instanceId, status: "succeeded" | "failed" | "skipped", detail?, commitHash?, error?: { message, retryable } }`. Everything the library builds itself is plain JSON.
+`MergePreview` is `{ clean: boolean, instances: ConflictReport[] }`. A `ConflictReport` has `instanceId`, `sourceBranch`, `sandboxBranch`, `sourceDirty`, `dataConflicts: { table, count, rows? }[]`, `schemaConflicts: { table, description }[]` and `constraintViolations: { table, count }[]`. An `InstanceOutcome` is `{ instanceId, status: "succeeded" | "failed" | "skipped", detail?, commitHash?, error?: { message, retryable } }`. Everything the library builds itself is plain JSON.
 
-### Other exports
+### Other exports of `doltlite-workspace`
 
-- `createDatabase(path, { schema?, commitMessage?, committer? })`: a plain function that creates a new database file (section 12).
-- `new DoltLiteInstance(path, adapter, { branch? })` with `doltliteAdapter`: a **standalone, unguarded** connection to one file, for your own tooling (reading a real branch, `dolt_gc`, cherry-pick). It has `query`, `execute` and `close`.
-- `LibraryError` (has `code`), `WorkspaceOperationError` (has `operation`, `outcomes`, `reports`), `toJsonValue(value)`, `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`, `WORKSPACE_AGENT_GUIDE`.
+- `createDatabase(path, { schema?, commitMessage?, committer? })`: creates a new database file and returns its **canonical path** (section 12).
+- `listSandboxes(path, { sourceBranch?, prefix? })`, `deleteSandboxes(path, names, { sourceBranch?, prefix?, force? })`, `compactDatabase(path)`: housekeeping (section 12).
+- `new DoltLiteInstance(path, adapter, { branch? })` with `doltliteAdapter`: a **standalone, unguarded** connection to one file, for your own tooling (reading a real branch, verifying). It has `query`, `execute` and `close`, plus version-control helpers.
+- `LibraryError` (has `code`), `WorkspaceOperationError` (has `operation`, `outcomes`, `reports`, `partial`, `problems`), `toJsonValue(value)`, `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`, `WORKSPACE_AGENT_GUIDE`.
+- Types: `WorkspaceOptions`, `MergeBackOptions`, `MergeValidationView`, `MergeValidator`, `ResolutionPlan`, `MergePreview`, `ConflictReport`, `InstanceOutcome`, `AgentWorkspace`, and the others named in the tables above.
 
 ### Choosing the source branch
 
@@ -181,11 +187,18 @@ In strict order: `attachInstance(…, { sourceBranch })`, then `attachInstance(�
 
 - **`queryInstance`** accepts exactly one statement and runs it read-only. Rows come back as plain objects.
 - **`executeInstance`** with one statement and `params` runs it atomically. With several statements in one string (no parameters allowed) they run in one transaction; if one fails the whole string is rolled back.
-- **There is no `BEGIN`/`COMMIT` across calls** (`TRANSACTION_CONTROL_NOT_ALLOWED`): other operations may run between your calls, so use one multi-statement string, or design each call to be safe on its own. Since nothing reaches the real data before `mergeBack`, a failed sequence is simply discarded (`destroy({ discard: true })`).
+- **There is no `BEGIN`/`COMMIT` across calls** (`TRANSACTION_CONTROL_NOT_ALLOWED`). The whole sandbox is your transaction: it is merged all or nothing, and a failed sequence is simply discarded.
 - **Writes change the working set, not history.** They become history at `saveWork`.
 - **Always pass values as `params`**, never build SQL from data. DDL is ordinary SQL too (`CREATE TABLE`, `CREATE VIEW`, `ALTER`): in a sandbox it is saved and merged like data.
-- **Values:** results use `number`, `string`, `null`, `Uint8Array` (BLOBs) and `bigint` only for integers outside the safe range. `lastInsertRowid` is a number, or a decimal string if out of range. Everything the library builds (outcomes, reports, status, diffs) is JSON-safe; `toJsonValue(rows)` applies the same encoding (bigint to decimal string, BLOB to `{ "$base64": "…" }`) to rows you want to serialize.
-- **What the guard refuses** (`NOT_ALLOWED_IN_WORKSPACE`): `dolt_*` functions other than the read-only allowlist (`dolt_hashof`, `dolt_hashof_table`, `dolt_hashof_index`, `dolt_hashof_db`, `dolt_hashof_catalog`, `dolt_merge_base`, `dolt_version`); `ATTACH`, `DETACH` and `VACUUM`; assigning `query_only`, `busy_timeout`, `trusted_schema`, `writable_schema`; writes to a few `dolt_*` system tables. Reading system tables and table-valued functions (`dolt_log`, `dolt_status`, `dolt_diff`) is allowed. `CREATE TRIGGER … BEGIN … END` is fine.
+- **Parallel calls are safe.** `Promise.all` over calls on one workspace works: calls on one database are queued, and writers to one file are serialized. Await every call before `destroy`.
+- **After `mergeBack` the workspace stays usable.** The sandbox still exists; keep working and call `saveWork` and `mergeBack` again. `status()` then shows `behindSource > 0` (the merge commit is on the source only), which is harmless; `syncFromSource()` brings it in if you want a clean picture.
+- **Values:** results use `number`, `string`, `null`, `Uint8Array` (BLOBs) and `bigint` only for integers outside the safe range. `lastInsertRowid` is a number, or a decimal string if out of range. Everything the library builds (outcomes, reports, status, diffs) is JSON-safe; `toJsonValue(rows)` applies the same encoding (bigint to decimal string, BLOB to `{ "$base64": "…" }`).
+- **What the guard refuses** (`NOT_ALLOWED_IN_WORKSPACE`):
+  - `dolt_*` functions other than the read-only allowlist `dolt_hashof`, `dolt_hashof_table`, `dolt_hashof_index`, `dolt_hashof_db`, `dolt_hashof_catalog`, `dolt_merge_base`, `dolt_version`;
+  - writes to `dolt_nonlocal_tables` and to the per-table `dolt_workspace_<table>`, `dolt_conflicts_<table>` and `dolt_constraint_violations_<table>` tables;
+  - `ATTACH`, `DETACH` and `VACUUM`;
+  - assigning the pragmas `query_only`, `busy_timeout`, `trusted_schema`, `writable_schema` (reading any pragma is fine).
+  Reading system tables and table-valued functions (`dolt_log`, `dolt_status`, `dolt_diff`, `dolt_branches`) is allowed. `CREATE TRIGGER … BEGIN … END` is fine. `dolt_docs`, `dolt_ignore` and `dolt_tests` are writable like ordinary tables: note that a pattern added to `dolt_ignore` stops matching tables from being saved; `status()` then shows `ignoredChanges: true` and `destroy` refuses with `UNMERGED_WORK`, so such content is never lost silently.
 - **Not supported:** in-memory databases (`UNSUPPORTED_DATABASE`), plain SQLite files (`NOT_A_DOLTLITE_DATABASE`), `file:` URIs, remotes and credentials (use a standalone `DoltLiteInstance`), databases using `dolt_nonlocal_tables`.
 
 ---
@@ -196,12 +209,17 @@ The normal sequence:
 
 1. **`saveWork(message)`**: commits every sandbox. Tables matched by the database's `dolt_ignore` are never committed.
 2. *(optional)* **`previewSync()` then `syncFromSource()`**: bring other people's committed work into your sandbox first. The sandbox must be saved (`UNSAVED_WORK`).
-3. **`previewMerge()`** (changes nothing) then **`mergeBack()`**: locks every file, checks every instance, prepares each merge in an open transaction, and only if every instance is clean commits them one after the other. Any conflict, schema conflict or constraint violation rolls back all of them and throws `WorkspaceOperationError` with one `ConflictReport` per instance. Nothing is committed anywhere. **`mergeBack` never deletes the sandboxes.**
-4. **`destroy()`** when done.
+3. *(optional)* **`previewMerge({ includeRows?, rowLimit? })`**: what `mergeBack` would do, changing nothing. Use it in review flows; automated flows can call `mergeBack` directly and catch its error, since it runs the same checks.
+4. **`mergeBack({ force?, resolutions?, validate? })`**: locks every file, checks every instance, prepares each merge in an open transaction, runs your `validate` hook on the merged data, and only if every instance is clean commits them one after the other. Any conflict, schema conflict, constraint violation or validation problem rolls back all of them and throws `WorkspaceOperationError`; nothing is committed anywhere. **`mergeBack` never deletes the sandboxes.**
+5. **`destroy()`** when done.
 
-**Refusals.** `UNSAVED_WORK`: a sandbox has uncommitted changes (call `saveWork`). `SOURCE_DIRTY`: someone left uncommitted changes on a source branch; the merge would silently include their unfinished work, so they must commit or discard it first. Both name the instances.
+Every successful `saveWork` adds a commit to the sandbox and every `mergeBack` adds a merge commit (message `Merge <sandbox> into <source>`) to the source branch, permanently. Write meaningful `saveWork` messages: they are your audit trail (read them with `log()` before merging, or `dolt_log` later).
 
-**Resolving conflicts.** Pass a plan. `"sandbox"` is your work, `"source"` is the real branch:
+**Refusals throw; they are not a preview result.** `previewMerge` and `mergeBack` throw `LibraryError` with `UNSAVED_WORK` (a sandbox has uncommitted changes: call `saveWork`) or `SOURCE_DIRTY` (someone left uncommitted changes on a source branch; the merge would silently include their unfinished work, so they must commit or discard it first). Both name the instances. Previews take the same write locks as the real call for their length, so do not call them in a loop.
+
+**Seeing conflicting rows.** `previewMerge({ includeRows: true, rowLimit: 20 })` adds up to `rowLimit` rows per conflicting table to `dataConflicts[].rows`. Each row has, per column `c`, `base_c` (the common ancestor), `our_c`, `their_c`, plus `our_diff_type` and `their_diff_type` (`added`, `modified`, `removed`). **In a merge-back preview, `our_*` is the source branch and `their_*` is your sandbox; in a sync preview it is the reverse.** You never need to translate this yourself when resolving: resolutions always say `"sandbox"` or `"source"`.
+
+**Resolving conflicts.** Pass a plan:
 
 ```ts
 await ws.mergeBack({
@@ -210,7 +228,7 @@ await ws.mergeBack({
       default: "source",                                          // any other conflicting table
       tables: {
         categories: "sandbox",                                    // a whole table
-        products: { rows: [{ pk: { id: 7 }, take: "sandbox" }] }  // single rows by primary-key columns
+        products: { rows: [{ pk: { id: 7 }, take: "sandbox" }] }  // single rows by primary-key columns (from the preview rows)
       }
     }
   }
@@ -219,7 +237,22 @@ await ws.mergeBack({
 
 Rows not named follow their table's choice, then the instance `default`, then `force`. Row-level resolution writes the real table, so its triggers fire. `force: true` makes the sandbox win on conflicting tables and rows **only** (non-conflicting changes on the source are kept); it cannot fix schema conflicts, a changed primary key or constraint violations.
 
-**Atomicity.** The prepare phase of `mergeBack` is all or nothing. Only the final commit step can be partial (DoltLite has no cross-file transaction): if one file fails after others committed, the call throws `WorkspaceOperationError` with an outcome per instance, and running `mergeBack` again finishes the rest. `saveWork`, `syncFromSource` and `destroy` are likewise safe to run again.
+**Your own rules, checked at the last moment: `validate`.** `mergeBack({ validate })` calls your function after every instance is prepared and before anything is committed, while every file is still locked. It reads each database **as it will be after the merge** through `view.query(instanceId, sql, params?)` (one read-only, guarded statement per call). Return a list of problems (or throw) and every instance is rolled back:
+
+```ts
+await ws.mergeBack({
+  validate: async (view) => {
+    const customers = new Set(((await view.query("crm", "SELECT id FROM customers")) as { id: string }[]).map((r) => r.id));
+    const orders = (await view.query("orders", "SELECT id, customer_id FROM orders")) as { id: number; customer_id: string }[];
+    return orders.filter((o) => !customers.has(o.customer_id)).map((o) => `order ${o.id} refers to the missing customer ${o.customer_id}`);
+  }
+});
+// refused: WorkspaceOperationError with problems = ["order 7 refers to the missing customer cust-0042", ...], nothing committed
+```
+
+This is the place for rules between databases that SQL cannot enforce (section 10). Keep it fast: the files stay locked while it runs.
+
+**Atomicity and `partial`.** Everything up to and including `validate` is all or nothing. Only the final commit step can be partial (DoltLite has no cross-file transaction): if one file fails after others committed, `mergeBack` throws `WorkspaceOperationError` with **`partial: true`** and one outcome per instance. Then **keep the workspace and its sandboxes** and call `mergeBack()` again: it skips the files already merged and finishes the rest. Discarding at that point would delete the unmerged files' work and leave the databases half-merged. `saveWork`, `syncFromSource` and `destroy` are likewise not atomic across files and safe to run again; `partial` tells you when they stopped half-way.
 
 **Handling errors.**
 
@@ -227,16 +260,16 @@ Rows not named follow their table's choice, then the instance `default`, then `f
 import { LibraryError, WorkspaceOperationError } from "doltlite-workspace";
 
 try {
-  await ws.mergeBack();
+  await ws.mergeBack({ validate });
 } catch (error) {
   if (error instanceof WorkspaceOperationError) {
-    // error.outcomes: one per instance; error.reports: one ConflictReport per instance for a blocked merge
-    const conflicts = error.reports?.flatMap((r) => r.dataConflicts.map((c) => `${r.instanceId}.${c.table} (${c.count})`)) ?? [];
-    // decide: resolve (resolutions), sync first, ask a human, or give up
+    if (error.partial) { /* some files merged: call mergeBack() again (now, or after a restart with resume, 7.4) */ }
+    else if (error.problems.length > 0) { /* your validate rules said no: error.problems */ }
+    else { /* blocked by conflicts: error.reports (one ConflictReport per instance); resolve, sync first, or ask a person */ }
   } else if (error instanceof LibraryError) {
-    // error.code: UNSAVED_WORK, SOURCE_DIRTY, ... see section 14
+    // error.code: UNSAVED_WORK, SOURCE_DIRTY, ... (section 14)
   } else {
-    // a native DoltLite error, rethrown unchanged with `instanceId` and `retryable` added
+    // a native DoltLite error, rethrown unchanged with `instanceId` and `retryable` added, or an error thrown by validate
   }
 }
 ```
@@ -267,31 +300,28 @@ The workspace is a building block. Pick the pattern that fits how your applicati
 The simplest and most common pattern. A helper owns the whole life cycle:
 
 ```ts
-import { Workspace, type InstanceOutcome } from "doltlite-workspace";
+import { Workspace, WorkspaceOperationError, type MergeValidator } from "doltlite-workspace";
 
 export interface Databases { [id: string]: string } // id -> file path
 
-export async function inWorkspace<T>(files: Databases, message: string, work: (ws: Workspace) => Promise<T>): Promise<T> {
+export async function inWorkspace<T>(files: Databases, message: string, work: (ws: Workspace) => Promise<T>, validate?: MergeValidator): Promise<T> {
   const ws = new Workspace({ defaultSourceBranch: "main", committer: { name: "My App", email: "app@example.invalid" } });
   try {
     for (const [id, file] of Object.entries(files)) await ws.attachInstance(id, file);
-    const result = await work(ws);                 // your logic: reads, writes, whatever it needs
+    const result = await work(ws);                         // your logic: reads, writes, whatever it needs
     await ws.saveWork(message);
-    const preview = await ws.previewMerge();
-    if (!preview.clean) throw new ConflictError(preview);   // your own error type
-    await ws.mergeBack();
+    await ws.mergeBack(validate === undefined ? {} : { validate });   // throws if blocked or refused; nothing merged then
     await ws.destroy();
     return result;
   } catch (error) {
+    if (error instanceof WorkspaceOperationError && error.partial) throw error; // keep the sandboxes: finish with mergeBack
     await ws.destroy({ discard: true }).catch(() => undefined);
     throw error;
   }
 }
-
-class ConflictError extends Error { constructor(readonly preview: unknown) { super("the merge would conflict"); } }
 ```
 
-Use it like `await inWorkspace(files, "import prices", async (ws) => { await ws.executeInstance(...); })`. Create a workspace per task; do not keep one for the process lifetime.
+Use it like `await inWorkspace(files, "import prices", async (ws) => { await ws.executeInstance(...); })`. Create a workspace per task; do not keep one for the process lifetime. If a partial merge is rethrown, your caller (or a restart, 7.4) finishes it; generated sandbox names are not recoverable, so jobs that must survive that use 7.4.
 
 ### 7.2 Review before merge (human or automated approval)
 
@@ -300,35 +330,52 @@ Do the work, save it, **show what changed**, and only then merge or throw away:
 ```ts
 await ws.saveWork("proposed changes");
 const changes = await ws.diff({ includeRows: true, limit: 50 });   // per instance: tables and rows that changed
-const preview = await ws.previewMerge();                           // would it merge cleanly right now?
+const preview = await ws.previewMerge({ includeRows: true });      // would it merge cleanly right now? which rows conflict?
 // ...present `changes` and `preview` to a person or a rule engine...
 if (approved && preview.clean) { await ws.mergeBack(); await ws.destroy(); }
 else await ws.destroy({ discard: true });                          // reject: the real data never changed
 ```
 
-`diff`, `status`, `log` and `describe` are read-only and cheap; build review screens, audit trails and dry-run modes on them. Nothing real changes until `mergeBack`.
+`diff`, `status`, `log` and `describe` are read-only; build review screens, audit trails and dry-run modes on them. The source can still move between the preview and `mergeBack`; `mergeBack` re-checks everything and refuses if needed.
 
 ### 7.3 A long-lived or multi-step session
 
-Keep one workspace across steps (a wizard, an editing session, a multi-stage import). Call `saveWork` at checkpoints (safe to repeat, it commits only what changed) so a crash loses little. Edits made between checkpoints are uncommitted in the sandbox; they survive a process crash too (below).
+Keep one workspace across steps (a wizard, an editing session, a multi-stage import). Call `saveWork` at checkpoints (safe to repeat, it commits only what changed) so a crash loses little. Edits made between checkpoints are uncommitted in the sandbox; they survive a process crash too. Merge as often as you like (the workspace stays usable after `mergeBack`, section 5).
 
 ### 7.4 Crash-safe jobs: persist, then resume
 
-Sandboxes live **in the database files**, so they survive a crash. The library stores nothing about your workspace, so persist the few facts needed to find it again:
+Sandboxes live **in the database files**, so they survive a crash. The library stores nothing about your workspace. Keep a small job record in durable storage (a row in your own job table, a file) and make the job's work **safe to repeat**:
 
 ```ts
-// when the job starts, store this somewhere durable (a row in your job table, a file)
-const jobConfig = { sandboxBranchName: "ws-job-4711", files, sourceBranch: "main" };
+type JobState = "started" | "merged" | "done";
+interface Job { id: string; sandboxBranchName: string; files: Record<string, string>; sourceBranch: string; state: JobState }
 
-const ws = new Workspace({ defaultSourceBranch: jobConfig.sourceBranch, sandboxBranchName: jobConfig.sandboxBranchName });
-const resuming = true; // true when restarting after a crash, false for a brand-new job
-for (const [id, file] of Object.entries(files)) await ws.attachInstance(id, file, { resume: resuming });  // resume: reuse the existing sandbox
-// ...finish the work, then mergeBack(): it skips instances that are already merged
+async function runJob(job: Job, work: (ws: Workspace) => Promise<void>, save: (job: Job) => Promise<void>): Promise<void> {
+  if (job.state === "done") return;
+  const ws = new Workspace({ defaultSourceBranch: job.sourceBranch, sandboxBranchName: job.sandboxBranchName, committer });
+  for (const [id, file] of Object.entries(job.files)) {
+    try {
+      await ws.attachInstance(id, file);                       // a fresh sandbox...
+    } catch (error) {
+      if (!(error instanceof LibraryError) || error.code !== "SANDBOX_EXISTS") throw error;
+      await ws.attachInstance(id, file, { resume: true });     // ...or the one a crashed run left behind
+    }
+  }
+  if (job.state === "started") {
+    await work(ws);                                            // must be safe to run twice (it may have run before the crash)
+    await ws.saveWork(`job ${job.id}`);
+    await ws.mergeBack();                                      // skips files already merged by a previous run
+    await save({ ...job, state: "merged" });
+  }
+  await ws.destroy();                                          // also safe to repeat
+  await save({ ...job, state: "done" });
+}
 ```
 
-- `resume: true` needs the **same sandbox name and the same source-branch values** as before; different values could merge into the wrong branch.
-- `SANDBOX_MISSING` means that instance has no such sandbox (a crash during attach, or a wrong name): attach it **without** `resume` if a fresh sandbox is right.
-- `mergeBack` and `syncFromSource` are idempotent, so after a crash just call them again.
+- Store the job (with its **fixed sandbox name** and source branch) **before** the first attach; a different name or source branch on resume could merge into the wrong branch.
+- Make `work` idempotent: write absolute values (`UPDATE … SET qty = 5`), use `INSERT … ON CONFLICT DO UPDATE` or check-then-insert, or start from a clean sandbox (if the job is still `started`, `destroy({ discard: true })` the resumed sandbox first and re-attach fresh, so the work never runs twice on top of itself).
+- `mergeBack` and `syncFromSource` are idempotent: already-merged files are reported as `skipped`.
+- A missing sandbox for a job in state `merged` means it was already destroyed: just mark the job `done`.
 
 ### 7.5 Keeping up with others: sync first
 
@@ -336,11 +383,32 @@ If other processes or people merge into the same source while you work, call `pr
 
 ### 7.6 Several writers
 
-Each workspace uses its own connections. Inside one process a mutex per file serializes writers; across processes a waiting writer fails with a retryable error after `busyTimeoutMs`. A long `mergeBack` blocks other writers on those files for its whole run, so keep units of work short. Two workspaces with different sandbox names on the same files are independent; their `mergeBack`s serialize and the second one sees the first one's result (and may conflict).
+Each workspace uses its own connections. Inside one process a mutex per file serializes writers; across processes a waiting writer fails with a retryable error after `busyTimeoutMs`. A long `mergeBack` (including its `validate` hook) blocks other writers on those files for its whole run, so keep units of work short. Two workspaces with different sandbox names on the same files are independent; their `mergeBack`s serialize and the second one merges on top of the first one's result (and may conflict).
 
 ### 7.7 Handing a workspace to an AI agent or untrusted code
 
-Give the agent only the `Workspace`. It can run SQL in its sandbox but, because of the guard, cannot reach version control, other files or other branches. Hand it `WORKSPACE_AGENT_GUIDE` (a static guide to the library) and `describe()`. Your code decides whether to `mergeBack` after reviewing (7.2). Set a distinct `committer` per agent. More in section 13.
+Give the agent **`ws.agentView()`**, not the `Workspace`. The view can query and write in the sandboxes, look at the situation, save, preview and sync, but it has no `mergeBack`, `destroy`, `attachInstance` or `getInstance`, and it never reveals file paths. Your code keeps the `Workspace`, reviews (7.2) and decides. Details in section 13.
+
+### 7.8 Housekeeping: leftover sandboxes and file size
+
+Killed processes and forgotten workspaces leave `ws-…` branches behind, and a file never shrinks by itself. Run this at startup (before attaching) or in a maintenance window:
+
+```ts
+import { compactDatabase, deleteSandboxes, listSandboxes } from "doltlite-workspace";
+
+const live = new Set(await myJobStore.activeSandboxNames());          // your own records: sandboxes of jobs still running
+for (const file of Object.values(files)) {
+  const leftovers = (await listSandboxes(file)).filter((s) => !live.has(s.name));
+  // each: { name, hash, latestCommitDate, latestCommitter, dirty, unmergedCommits }
+  const report = await deleteSandboxes(file, leftovers.map((s) => s.name));   // skips any with unmerged or uncommitted work
+  // report: [{ name, status: "deleted" | "skipped" | "failed", detail? }]; pass { force: true } to delete work you know is abandoned
+  await compactDatabase(file);                                          // dolt_gc: reclaims the space; needs the file to itself
+}
+```
+
+- `listSandboxes` cannot tell whether another process still uses a sandbox. Decide with your own records; deleting a live sandbox makes that workspace's next write fail. Note that `latestCommitDate` of a sandbox that never saved anything is the date of the source commit it was copied from, not the sandbox's age.
+- `deleteSandboxes` only accepts names that start with the prefix, so your own branches are never touched.
+- `compactDatabase` **fails while any other connection has the file open** (in this or another process): run it when nothing else is attached. It changes nothing when it fails.
 
 ---
 
@@ -359,7 +427,7 @@ Everything below the workspace (sandbox, save, preview, merge) is identical at e
 
 ### 8.A Plain SQL
 
-Read rows, type them, write with parameters:
+Read rows, type them, write with parameters (using the schema of section 3):
 
 ```ts
 interface ProductRow { id: number; name: string; price_cents: number }
@@ -367,11 +435,11 @@ const products = (await ws.queryInstance("catalog", "SELECT id, name, price_cent
 await ws.executeInstance("catalog", "UPDATE products SET price_cents = ? WHERE id = ?", [1100, 1]);
 ```
 
-For several statements as one atomic unit, one multi-statement string works (no parameters). When you need parameters in several statements, remember that each `executeInstance` call is atomic but the sequence is not: that is fine, because the whole sandbox is merged all or nothing.
+Each `executeInstance` call is atomic; a sequence of calls is not, which is fine because the whole sandbox is merged all or nothing.
 
 ### 8.B Your own repository or unit of work
 
-This is a full custom layer, about forty lines, tracking changes your way and producing parameterized SQL. It shows that nothing in the library requires the mapper:
+A full custom layer, about forty lines, tracking changes your way and producing parameterized SQL. Nothing in the library requires the mapper:
 
 ```ts
 import type { Workspace } from "doltlite-workspace";
@@ -407,15 +475,17 @@ export class UnitOfWork {
 }
 ```
 
-Your domain classes then call `uow.update(...)` from their own methods, or a repository diffs objects against copies you keep. The table and column names here come from your code, never from user input (identifiers cannot be parameters; values always are).
+Your domain classes then call `uow.update(...)` from their own methods, or a repository diffs objects against copies you keep. Table and column names come from your code, never from user input (identifiers cannot be parameters; values always are). Always give updates and deletes a `where`: an `UPDATE` without one changes every row, including rows your application never read.
 
 ### 8.C The mapper, whole
 
-`doltlite-workspace/mapper` is a generic two-way mapper between rows and arbitrary TypeScript objects. It knows nothing about DoltLite or workspaces (it is plain TypeScript with no dependency; you pass it rows and it returns data), so it is useful on its own and you can replace any part.
+`doltlite-workspace/mapper` is a generic two-way mapper between rows and arbitrary TypeScript objects. It knows nothing about DoltLite or workspaces (plain TypeScript, no dependency: rows in, data out), so it is useful on its own and you can replace any part.
 
 ```ts
-import { compose, defineMapping, diff, merge, order, toSql } from "doltlite-workspace/mapper";
+import { compose, defineMapping, diff, merge, order, toSql, MapperError, ChangeSetConflictError } from "doltlite-workspace/mapper";
 ```
+
+Two different things are called `diff`: **the mapper's `diff(mapping, snapshot, roots)`** compares your objects with what was read and returns a change set (nothing touches a database), while **`ws.diff()`** reports what a sandbox changed relative to its source. Import them under other names if that helps (`import { diff as diffObjects } from "doltlite-workspace/mapper"`).
 
 **The five steps**
 
@@ -454,14 +524,14 @@ const catalog = defineMapping({
 const rows = (await ws.queryInstance("catalog", "SELECT id, name, price_cents, active FROM products")) as Record<string, unknown>[];
 const { roots, snapshot } = compose<{ product: Product[] }>(catalog, { products: rows });
 
-roots.product[0]!.price = Money.cents(1100);                       // edit like any object
+roots.product[0]!.price = Money.cents(1100);                                  // edit like any object
 roots.product.push(new Product(undefined, "Rope", Money.cents(250), true));   // add
 
-const change = diff(catalog, snapshot, roots);                     // { version: 1, tables: [...] }
+const change = diff(catalog, snapshot, roots);                                // { version: 1, tables: [...] }
 for (const s of toSql(order(change, [catalog]))) await ws.executeInstance(s.db, s.sql, s.params);
 ```
 
-`db` in `target` is **your own name** for a database (use the same ids you gave `attachInstance`, so `s.db` can go straight to `executeInstance`). `roots` holds the objects of every **root** entity (one with no parent, not a link, not a reference), by entity name.
+`db` in `target` is **your own name** for a database (use the same ids you gave `attachInstance`, so `s.db` can go straight to `executeInstance`). `roots` holds the objects of every **root** entity (one with no parent, not a link, not a reference), by entity name. (Constructor parameter properties as in `Money` need compiled TypeScript; with Node's type stripping write plain fields.)
 
 #### Mapping reference (`EntityDef`)
 
@@ -474,7 +544,7 @@ for (const s of toSql(order(change, [catalog]))) await ws.executeInstance(s.db, 
 | `target`, `targetKey` | **Declarative style, write:** the table the `fields` go to (and its key columns if different from `key`). |
 | `tables` | Tables the entity writes, in dependency order (needed for ordering when you use `toRows`; implied by `target`). |
 | `keyOf(obj)` | The object's key. Default: taken from the first row `toRows` returns. |
-| `newKey(obj, ctx)` / `assignKey(obj, key)` | Called when an object's key is incomplete (a new object): return the missing key columns, then store them in the object. `ctx.nextInt(db, table, column)` gives the next free integer. |
+| `newKey(obj, ctx)` / `assignKey(obj, key)` | Called when an object's key is incomplete (a new object): return the missing key columns, then store them in the object. `ctx.nextInt(db, table, column)` returns one more than the largest value **among the rows the mapper knows about** (read, given as `existing` or `known`, or already handed out), not the next free id in the database. |
 | `validate(obj, ctx)` | Throw to refuse an object. Runs during `diff`. |
 | `parent` + `attach` + `children` | A child entity: rows hang under a parent entity. `parent: { entity, foreignKey: { childCol: "parentKeyCol" } }`; `attach(parent, child)` puts a child into **any container**; `children(parent)` lists them. New children get their foreign key from the parent; removing a child from its parent deletes its rows. |
 | `link` | A many-to-many table: `{ left, right, attach(left, right), pairs(left) }`. Adding to or removing from a `Set` (or any relation) creates or deletes the link row. |
@@ -529,10 +599,10 @@ Plain, JSON-friendly data you can log, test, review, store and replay: `serializ
 
 - **`merge([a, b, c])`** combines change sets (from several graphs, imports, jobs). Identical edits coalesce. Contradictions throw `ChangeSetConflictError` (two values for one column, an insert of a row another set inserts differently, an update or insert of a row another set deletes). Nothing is resolved silently.
 - **`order(changeSet, [mappings], extraDependencies?)`** returns `Step[]`: all inserts (parents first), then updates, then deletes (children first). Dependencies come from the mappings (child after parent, link after both ends, tables of one entity in the order given); add your own as the third argument, for example `{ table: { db: "orders", table: "orders" }, after: { db: "crm", table: "customers" } }` for a reference between databases. A cycle throws `DEPENDENCY_CYCLE`.
-- **`toSql(steps)`** is the one part that knows SQL and is optional: quoted identifiers, every value a bound parameter, an INSERT listing only the columns the row has (the rest keep their defaults), an UPDATE setting only the changed columns.
+- **`toSql(steps)`** is the one part that knows SQL and is optional: quoted identifiers, every value a bound parameter, an INSERT listing only the columns the row has (the rest keep their defaults), an UPDATE setting only the changed columns, always keyed by the row's primary key.
 - **`rowsInserted(changeSet)`** lists the rows a change set creates, to pass to another `diff` as `existing` or `known`, so ids are not handed out twice across sources.
 
-**Errors:** `MapperError` with a `code`: `INVALID_MAPPING`, `MISSING_SOURCE`, `MISSING_KEY`, `ORPHAN_ROW`, `DUPLICATE_ROW`, `DANGLING_REFERENCE`, `VALIDATION_FAILED`, `INVALID_VALUE`, `DEPENDENCY_CYCLE`; `ChangeSetConflictError` for merge contradictions. Errors thrown by your own callbacks pass through unchanged. Objects reachable from two parents, or two objects with the same key, must produce identical rows, otherwise `DUPLICATE_ROW`.
+**Errors:** `MapperError` (from `doltlite-workspace/mapper`) with a `code`: `INVALID_MAPPING`, `MISSING_SOURCE`, `MISSING_KEY`, `ORPHAN_ROW`, `DUPLICATE_ROW`, `DANGLING_REFERENCE`, `VALIDATION_FAILED`, `INVALID_VALUE`, `DEPENDENCY_CYCLE`; `ChangeSetConflictError` for merge contradictions. Errors thrown by your own callbacks pass through unchanged. Objects reachable from two parents, or two objects with the same key, must produce identical rows, otherwise `DUPLICATE_ROW`.
 
 ### 8.D Bending the mapper to your life cycle
 
@@ -567,7 +637,7 @@ for (const s of toSql(steps)) await ws.executeInstance(s.db, s.sql, s.params);
 
 **Customize ordering across databases** with `order`'s third argument; the mapping only knows about its own entities.
 
-**Customize validation in phases.** Per-object rules go in `validate`; rules across objects or databases run on the *result*: the change set plus the rows you read (see "Several databases", section 10) before any SQL runs.
+**Customize validation in phases.** Per-object rules go in the mapping's `validate`; rules across objects or databases run on the change set plus the rows you read before any SQL runs, and again at merge time with `mergeBack({ validate })` (section 10).
 
 **Customize keys.** Generate ids in `newKey` (counters, UUIDs you create yourself, a prefix scheme like `cust-0009`), take them from the object with `keyOf`, or let the database assign them (leave the key out of the row; read it back from `lastInsertRowid`; the mapper then cannot link children to it, so prefer app-assigned keys when children are created in the same change).
 
@@ -581,29 +651,32 @@ for (const s of toSql(steps)) await ws.executeInstance(s.db, s.sql, s.params);
 
 ## 9. Subsets and views: reading part, writing safely
 
-Your application may see only **part** of a database: certain rows, certain columns, a join, a SQL `VIEW`. This is normal and fully supported, **and the data you see is writable.**
+Your application may see only **part** of a database: certain rows, certain columns, a join, a SQL `VIEW`. This is normal and fully supported, **and the data you see is writable.** You can update, insert, delete and even change a column the query filters on (the row then leaves the subset on the next read).
 
-**A subset limits what you read, not what you can change.** You can update, insert, delete and even change a column the query filters on (the row then leaves the subset on the next read). What a subset guarantees is the other direction: **what you never read, you never write.** An update carries only the columns that changed, and rows the query does not return are never part of your model, so they cannot be altered or deleted by accident.
+**Who guarantees what.** The library does **not** know which part your application reads: SQL you run in the sandbox can reach any row (an `UPDATE` without a `WHERE` changes hidden rows too). What protects data you never read is how your writes are built:
+
+- with **the mapper**, it is guaranteed: updates carry only changed columns and are keyed by primary key, columns you do not list are never written, and rows the query did not return are not in the model, so they cannot be altered or deleted;
+- with **your own SQL or repository**, it is your rule to keep: always write by primary key, write only the columns you changed, never delete by a broad condition;
+- **either way, prove it** with an independent check after the merge (section 11), and with a `validate` hook for rules that must hold (section 6).
 
 - Reading: any `SELECT` works through `queryInstance`, including joins and your own views (`CREATE VIEW` is ordinary DDL). As in SQLite, a view is not directly writable unless you define `INSTEAD OF` triggers; write to the **base tables** instead.
 - Writing: every row you write must map back to a **table row**. A join works if each piece maps back to its table (a region from `addresses`, a name from `customers`). An aggregate or computed value has no row to write to: keep it out of `toRows`, or write its source columns.
-- With the mapper: columns you do not list in `toRows`/`fields` are never written, new rows take their database defaults for unlisted columns, and `orphans: "skip"` keeps rows whose parent is hidden out of the model.
+- With the mapper: new rows take their database defaults for unlisted columns, and `orphans: "skip"` keeps rows whose parent is hidden out of the model.
 
 **Designing for it**
 
 - **Hidden rows can collide with new ones.** A new customer id could equal an id a hidden row holds. Pass the ids in use as `known` (ids only), or let the primary key refuse the write.
 - **Deleting can leave hidden dependents.** Deleting a visible row leaves hidden rows that referenced it (a history table, an extra address). Choose: close/deactivate instead of delete, extend the mapping to cover the dependents, or forbid the delete in `validate`.
 - **A write can move a row out of the subset.** After setting `active = 0` the row is no longer returned by a query that filters on `active = 1`. Do not expect to read it back through the same query.
-- **Prove it.** A small independent check that hidden columns and rows are unchanged (section 11) is the best protection.
 
 ---
 
 ## 10. Several databases and rules between them
 
-A workspace attaches as many files as you like; `mergeBack` is all or nothing across them. SQL cannot enforce a foreign key **between** files, so your application must:
+A workspace attaches as many files as you like; `mergeBack` is all or nothing across them. SQL cannot enforce a foreign key **between** files, and a peer can break one without any row conflict: while you add an order for customer 42 in `orders.db`, someone deletes customer 42 in `crm.db`; each file merges cleanly, and the reference is broken. Handle it in four steps:
 
 1. **Write in a safe order.** Insert parents before children and delete children first, across databases too. With the mapper, `order(change, mappings, extraDependencies)` does it (declare cross-database edges once). By hand, order your statements.
-2. **Validate rules on the data as it will be**, before writing anything: the rows you read plus the change set, simulated in memory:
+2. **Validate early, on the data as it will be** (the rows you read plus your change set, simulated in memory), so a bad plan never reaches the database:
 
 ```ts
 // every order must belong to an existing customer, after the change
@@ -612,7 +685,8 @@ const problems = ordersAfterChange.filter((o) => !customerIds.has(o.customer_id)
 if (problems.length > 0) throw new Error("the plan breaks references: " + problems.map((o) => o.id).join(", "));
 ```
 
-3. **Re-check after the merge** if the rule matters enough (section 11). A conflicting peer change on the source can still make `previewMerge` unclean; that is the library's job to catch, and nothing is merged.
+3. **Validate again at merge time with `mergeBack({ validate })`** (section 6). It sees every database as it will be after the merge, peers' changes included, with every file locked, so nothing can slip in between the check and the commit. This is the step that catches the peer case above.
+4. *(optional)* `syncFromSource()` before step 2 brings peers' changes into your sandbox so the early check sees them too, and an independent check after the merge (section 11) proves the result.
 
 ---
 
@@ -634,21 +708,23 @@ try {
 
 Useful independent checks: the set of **changed tables** per database (`ws.diff()` before the merge lists them), exact rows of changed tables, `SELECT dolt_hashof_table('interactions')` before and after for tables you promise not to touch, and references across databases.
 
-**Test with real files.** Use a temporary folder per test, `createDatabase` for fresh databases, and the same code path as production. Inject failures to prove all-or-nothing: make one statement fail (for example an insert violating `NOT NULL`) and assert that every source branch head (`SELECT dolt_hashof('HEAD')` on `main`, read with a standalone instance) is unchanged and only `main` exists afterwards. Simulate a peer by changing the source directly (a standalone connection that updates and commits on `main`) between `saveWork` and `previewMerge`, then assert `previewMerge().clean === false` and that no database moved.
+**Test with real files.** Use a temporary folder per test, `createDatabase` for fresh databases, and the same code path as production. Inject failures to prove all-or-nothing: make one statement fail (for example an insert violating `NOT NULL`) and assert that every source branch head (`SELECT dolt_hashof('HEAD')` on `main`, read with a standalone instance) is unchanged and only `main` exists afterwards. Simulate a peer by changing the source directly (a standalone connection that updates and commits on `main`) between `saveWork` and `mergeBack`, then assert the merge is refused (a conflict, or your `validate` problems) and that no database moved.
 
-**Always close what you open** (`destroy`, `DoltLiteInstance.close`), especially on Windows where open files cannot be deleted.
+**Always close what you open** (`destroy`, `DoltLiteInstance.close`, `hints.stop()`), especially on Windows where open files cannot be deleted.
 
 ---
 
 ## 12. Operating it
 
 **Database files**
-- One database is **one `.db` file** holding tables, history and every branch, **including sandboxes**. While open, DoltLite keeps a hidden sidecar `.<name>.db-lock` next to it; leave it alone and out of version control. There is no write-ahead log.
-- **Create** with `createDatabase(path, { schema?, commitMessage?, committer? })`. It always makes the first commit (a sandbox starts at the committed tip; a never-committed file looks dirty from other branches and `mergeBack` would refuse with `SOURCE_DIRTY`), never overwrites (`FILE_EXISTS`: catch it to mean "already there"), builds under a temporary name and puts the file in place only when complete (a failing schema leaves nothing behind), and runs your schema as trusted SQL without the guard (never pass untrusted text). The folder must exist (`INVALID_ARGUMENT` otherwise). It returns the canonical path.
+- One database is **one `.db` file** holding tables, history and every branch, **including sandboxes**. While open, DoltLite keeps a hidden sidecar `.<name>.db-lock` next to it; leave it alone and out of version control. There is no separate `-wal` or journal file to copy.
+- **Create** with `createDatabase(path, { schema?, commitMessage?, committer? })`, which returns the canonical path. It always makes the first commit (a sandbox starts at the committed tip; a never-committed file looks dirty from other branches and `mergeBack` would refuse with `SOURCE_DIRTY`), never overwrites (`FILE_EXISTS`: catch it to mean "already there"), builds under a temporary name and puts the file in place only when complete (a failing schema leaves nothing behind), and runs your schema as trusted SQL without the guard (never pass untrusted text). The folder must exist (`INVALID_ARGUMENT` otherwise).
 - A file created by hand (driver or CLI) needs one commit before use: `SELECT dolt_commit('-A', '--allow-empty', '-m', 'first commit')`.
 - **Existing SQLite files** are refused (`NOT_A_DOLTLITE_DATABASE`). Create a DoltLite database and copy the tables with the `doltlite` CLI (`ATTACH` the old file, then `INSERT INTO … SELECT`); the CLI ships inside the driver package (`binPath()` from `@dolthub/doltlite`).
-- **Backups:** copy the single file while no process has it open, or use the CLI's `.backup`. A copy contains whatever sandboxes exist at that moment. Deleting a sandbox does not shrink the file; run `dolt_gc` yourself through a standalone `DoltLiteInstance` while no writer is active (the library never runs it).
-- **Deleting:** delete the file yourself when nothing has it open. `destroy` and `detachInstance` delete only sandbox branches, never files or source branches.
+- **Backups:** copy the single file while no process has it open, or use the CLI's `.backup`. A copy contains whatever sandboxes exist at that moment.
+- **Space:** deleting a sandbox does not shrink the file. `compactDatabase(path)` runs `dolt_gc` and needs the file to itself (it fails, changing nothing, while any other connection is open). Run it after `deleteSandboxes`, at startup or in a maintenance window (7.8).
+- **Leftover sandboxes:** `listSandboxes` / `deleteSandboxes` (7.8).
+- **Deleting a database:** delete the file yourself when nothing has it open. `destroy`, `detachInstance` and `deleteSandboxes` delete only sandbox branches, never files or source branches.
 
 **Schema changes** (migrations) are ordinary changes: run your DDL through a workspace (`executeInstance`), save and merge it like data. A merge that changes a primary key or conflicts on schema is refused (`schemaConflicts`).
 
@@ -658,11 +734,25 @@ Useful independent checks: the set of **changed tables** per database (`ws.diff(
 
 **Driver versions:** the library verifies the installed driver at run time (a dozen probe statements under `EXPLAIN`, never executed). If a newer driver changes behavior the guard depends on, `attachInstance` fails with `UNSUPPORTED_DRIVER` and tells you which version was verified (`0.51.15`).
 
-**Platform note (Windows):** DoltLite cannot see that another connection has a branch checked out, so `dolt_branch -d` may delete a clean branch another connection is parked on. The library's own unmerged-work guard is unaffected.
+**Platform note (Windows):** DoltLite cannot see that another connection has a branch checked out, so deleting a branch may succeed although another connection is parked on it. The library's own unmerged-work guard is unaffected.
 
 ---
 
 ## 13. Hints, agents and the guard
+
+### Agents and untrusted code: `agentView()`
+
+```ts
+const agentApi = ws.agentView();     // hand THIS to the agent, keep `ws`
+// agentApi: queryInstance, executeInstance, describe, listInstances, status, diff, log,
+//           saveWork, previewMerge, previewSync, syncFromSource, sandboxBranch
+```
+
+- The view has **no** `mergeBack`, `destroy`, `detachInstance`, `attachInstance` or `getInstance`, and `describe`, `listInstances` and `status` leave out file paths. It is a frozen object holding no reference the agent could use to reach the `Workspace`.
+- `syncFromSource` is included because it changes only the sandboxes.
+- The **guard** (section 5) keeps the agent's SQL inside its sandbox; the view keeps it away from the calls that change real branches or end the workspace. Neither replaces file permissions: an agent that can open the files directly is outside the library's control.
+- Give the agent `WORKSPACE_AGENT_GUIDE` (a static guide to the library, written for agents; it explains the view) and let it start from `describe()`. Set a distinct `committer` per agent so its commits are attributable.
+- Your code stays in control: after the agent saves, review (7.2), then `mergeBack` or `destroy({ discard: true })`.
 
 ### Hints (optional)
 
@@ -673,26 +763,30 @@ const hints = enableHints(ws, { includeUncommitted: false });
 hints.on("conflict-risk", (list) => { /* other workspaces (or the source) changed tables or rows you also changed */ });
 const now = await hints.conflictHints();   // [{ instanceId, kind: "sandbox-overlap" | "source-moved", level: "table" | "row", table, pk?, otherBranch? }]
 hints.watch({ intervalMs: 2000 });         // opt in to polling for other processes (same-process changes are instant)
-hints.stop();
+hints.stop();                              // stop polling before destroy (the timer never keeps the process alive)
 ```
 
 Hints are **advisory only** and never block anything: table-level hints can be false alarms (same table, different rows). `previewMerge` and `mergeBack` remain the authority.
-
-### Agents and untrusted code
-
-Give an agent the `Workspace` only (not the file paths, not a `DoltLiteInstance`). The guard (section 5) keeps its SQL inside its sandbox. `WORKSPACE_AGENT_GUIDE` is a static string describing the library for an agent (never DoltLite SQL); `describe()` gives live facts. Your code stays in control: review (7.2) and then merge or discard. The guard is not a substitute for permissions on the files themselves.
 
 ---
 
 ## 14. Error reference
 
-Single-instance calls rethrow the **native DoltLite error unchanged**, with `instanceId` and `retryable` added. Multi-instance calls throw `WorkspaceOperationError` (`operation`, `outcomes`, `reports`). DoltLite's messages are never rewritten.
+Single-instance calls rethrow the **native DoltLite error unchanged**, with `instanceId` and `retryable` added. DoltLite's messages are never rewritten. Library refusals are `LibraryError` with a `code`. Multi-instance calls throw **`WorkspaceOperationError`**:
+
+| Field | Meaning |
+|---|---|
+| `operation` | `"attachInstance"`, `"saveWork"`, `"syncFromSource"`, `"previewSync"`, `"mergeBack"`, `"previewMerge"` or `"destroy"`. |
+| `outcomes` | One `InstanceOutcome` per instance (`succeeded`, `failed`, `skipped`, with `detail` and `error`). |
+| `reports` | For merges and syncs: one `ConflictReport` per instance. |
+| `partial` | `true` when some instances completed and others failed: the files are in different states. Do not discard; run the same call again. |
+| `problems` | For a `mergeBack` refused by its `validate` hook: the problems it returned. Empty otherwise. |
 
 | `code` | Meaning and what to do |
 |---|---|
 | `NO_SOURCE_BRANCH` | No source branch resolved. Set `defaultSourceBranch` or `sourceBranch`. |
 | `SOURCE_BRANCH_MISSING` | The source branch does not exist in that file. |
-| `SANDBOX_EXISTS` | The sandbox already exists. Use `resume: true` (crash recovery) or another name. |
+| `SANDBOX_EXISTS` | The sandbox already exists. Use `resume: true` (crash recovery, 7.4) or another name. |
 | `SANDBOX_MISSING` | `resume` was requested but the sandbox does not exist. Attach without `resume`. |
 | `INVALID_SANDBOX_NAME` | A custom name does not start with the prefix. |
 | `UNSAVED_WORK` | A sandbox has uncommitted changes. Call `saveWork`. |
@@ -704,9 +798,9 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `FILE_EXISTS` | `createDatabase` refuses to overwrite. Treat as "already there". |
 | `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, an in-memory or temp database, or one using `dolt_nonlocal_tables`. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot be guarded. Install the verified version or update the library. |
-| `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder…). |
+| `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder, a branch name without the sandbox prefix for `deleteSandboxes`…). |
 
-`retryable === true` (busy database): start the whole call again (section 6). A merge conflict is not an error to retry: `WorkspaceOperationError.reports` tells you what conflicts; resolve, sync first, or ask a person.
+`retryable === true` (busy database): start the whole call again (section 6). A merge conflict or a `validate` refusal is not an error to retry as is: `reports` and `problems` tell you what to fix.
 
 ---
 
@@ -717,14 +811,20 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `mergeBack` says `UNSAVED_WORK` | You forgot `saveWork`. |
 | `mergeBack` says `SOURCE_DIRTY` right after creating a database by hand | A never-committed file looks dirty from other branches. Use `createDatabase`, or commit once. |
 | My change isn't visible in the real database | Nothing is real until `mergeBack`. Check `ws.status()` and `ws.diff()`. |
-| I destroyed the workspace and lost my work | `destroy` refuses with `UNMERGED_WORK` unless you pass `discard: true`; only discard when you mean it. |
-| `SANDBOX_EXISTS` on start | A previous run crashed and left its sandbox. Reuse it (`sandboxBranchName` + `resume: true`, 7.4), or attach it with `resume: true` and `destroy({ discard: true })` to throw it away. |
+| `mergeBack` failed with `partial: true` | Some files merged. Keep the workspace and call `mergeBack()` again; never `destroy({ discard: true })` here. |
+| I destroyed the workspace and lost my work | `destroy` refuses with `UNMERGED_WORK` unless you pass `discard: true`; only discard when nothing was merged and you mean it. |
+| `SANDBOX_EXISTS` on start | A previous run crashed and left its sandbox. Resume it (7.4), or attach with `resume: true` and `destroy({ discard: true })` to throw it away, or let housekeeping (7.8) remove it. |
+| The file keeps growing | Delete leftover sandboxes and run `compactDatabase` when nothing else has the file open (7.8). |
 | Can I use a transaction across several `executeInstance` calls? | No (`TRANSACTION_CONTROL_NOT_ALLOWED`). The whole sandbox is the transaction: it is merged all or nothing. |
 | Can I run `dolt_commit` / `dolt_checkout` in SQL? | Not in a workspace. Use `saveWork`, `syncFromSource`, `mergeBack`. A standalone `DoltLiteInstance` allows them, unguarded. |
 | Can I write through a view? | Write to the base tables (or define `INSTEAD OF` triggers, as in SQLite). Reading views is fine. |
 | How do I insert rows whose ids the database assigns? | `executeInstance` returns `lastInsertRowid`. With the mapper prefer app-assigned keys (`newKey`) when children are created in the same change. |
 | Two sources of change touched the same row | `merge` throws `ChangeSetConflictError` before anything is written; decide a policy (ordering, one wins, ask a person) in your code. |
-| A peer changed the same row on `main` | `previewMerge` is not clean. Resolve with `resolutions`, `syncFromSource` first, or discard. |
+| A peer changed the same row on `main` | `mergeBack` is blocked (`reports`). Resolve with `resolutions`, `syncFromSource` first, or discard. |
+| A peer broke a reference between databases without conflicting | Catch it with `mergeBack({ validate })` (section 10). |
+| Which side is `our_*` in conflict rows? | In a merge-back preview `our_*` is the source and `their_*` your sandbox (reversed in a sync preview). Resolutions always use `"sandbox"`/`"source"`. |
+| Can I keep using a workspace after `mergeBack`? | Yes. Keep working, save and merge again (section 5). |
+| Can I call methods in parallel? | Yes, they are queued per database. Await them all before `destroy`. |
 | I need real personal data in tests | Don't. Use synthetic data (`cust-0001`). Keep real personal data out of logs, commit messages and error texts. |
 | Is the mapper required? | No. Sections 8.A and 8.B work without it, and 8.D shows how to take only parts. |
 
@@ -732,10 +832,13 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 
 ## 16. A complete application skeleton
 
-A compact template combining the pieces: create if missing, one workspace per task, your own domain step, review hook, independent verification. Replace the middle with plain SQL (8.A), your repository (8.B) or the mapper (8.C/8.D).
+A compact template combining the pieces: create if missing, housekeeping, one workspace per task, your own domain step, review hook, rules across databases at merge time, safe error handling, independent verification. Replace the middle with plain SQL (8.A), your repository (8.B) or the mapper (8.C/8.D).
 
 ```ts
-import { LibraryError, Workspace, WorkspaceOperationError, createDatabase, DoltLiteInstance, doltliteAdapter } from "doltlite-workspace";
+import {
+  LibraryError, Workspace, WorkspaceOperationError, createDatabase, deleteSandboxes, listSandboxes,
+  DoltLiteInstance, doltliteAdapter, type MergeValidationView
+} from "doltlite-workspace";
 
 const COMMITTER = { name: "My App", email: "app@example.invalid" };
 const FILES = { crm: "./data/crm.db", orders: "./data/orders.db" } as const;
@@ -748,7 +851,16 @@ async function startup(): Promise<void> {
   for (const id of Object.keys(FILES) as (keyof typeof FILES)[]) {
     try { await createDatabase(FILES[id], { schema: SCHEMAS[id], committer: COMMITTER }); }
     catch (e) { if (!(e instanceof LibraryError) || e.code !== "FILE_EXISTS") throw e; }
+    // no task runs yet: sandboxes left by a crashed process are leftovers (deletes only those without unmerged work)
+    await deleteSandboxes(FILES[id], (await listSandboxes(FILES[id])).map((s) => s.name));
   }
+}
+
+/** Rules between the two databases, checked by mergeBack on the merged data with both files locked. */
+async function references(view: MergeValidationView): Promise<string[]> {
+  const customers = new Set(((await view.query("crm", "SELECT id FROM customers")) as { id: string }[]).map((r) => r.id));
+  const orders = (await view.query("orders", "SELECT id, customer_id FROM orders")) as { id: number; customer_id: string }[];
+  return orders.filter((o) => !customers.has(o.customer_id)).map((o) => `order ${o.id} refers to the missing customer ${o.customer_id}`);
 }
 
 /** One unit of work: edit in the sandbox, review, merge or discard. */
@@ -758,14 +870,13 @@ async function runTask(task: (ws: Workspace) => Promise<void>, approve: (summary
     for (const [id, file] of Object.entries(FILES)) await ws.attachInstance(id, file);
     await task(ws);                                              // your domain logic: SQL, repository or mapper
     await ws.saveWork("task");
-    const summary = { diff: await ws.diff(), preview: await ws.previewMerge() };
-    if (!summary.preview.clean || !(await approve(summary))) { await ws.destroy({ discard: true }); return "rejected"; }
-    await ws.mergeBack();
+    if (!(await approve({ diff: await ws.diff(), log: await ws.log() }))) { await ws.destroy({ discard: true }); return "rejected"; }
+    await ws.mergeBack({ validate: references });                // all or nothing; refused on conflicts or broken references
     await ws.destroy();
     return "merged";
   } catch (error) {
-    await ws.destroy({ discard: true }).catch(() => undefined);   // the real data was never touched
-    if (error instanceof WorkspaceOperationError) { /* error.outcomes / error.reports: log, alert, retry policy */ }
+    if (error instanceof WorkspaceOperationError && error.partial) throw error;   // half-merged: keep the sandboxes, finish it
+    await ws.destroy({ discard: true }).catch(() => undefined);                   // nothing merged: the real data was never touched
     throw error;
   }
 }
@@ -784,4 +895,4 @@ await runTask(async (ws) => {
 await verify();
 ```
 
-Where to see more: the repository's `examples/realistic/` is a larger application using these patterns (three databases, a subset, two object graphs, an import, a safe write-back and an integrity proof).
+Where to see more: the repository's `examples/realistic/` is a larger application using these patterns (three databases, a subset, two object graphs, an import, a safe write-back with a `validate` hook and an integrity proof).

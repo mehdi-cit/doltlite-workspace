@@ -72,7 +72,8 @@ describe("errors: retry classification", () => {
     expect(e.operation).toBe("saveWork");
     expect(e.reports).toEqual([]);
     const json = JSON.parse(JSON.stringify(e)) as Record<string, unknown>;
-    expect(json).toEqual({ name: "WorkspaceOperationError", message: "1 of 2 failed", operation: "saveWork", outcomes: JSON.parse(JSON.stringify(outcomes)), reports: [] });
+    expect(json).toEqual({ name: "WorkspaceOperationError", message: "1 of 2 failed", operation: "saveWork", partial: true, outcomes: JSON.parse(JSON.stringify(outcomes)), reports: [], problems: [] });
+    expect(e.partial).toBe(true); // one succeeded, one failed: the files are in different states
   });
 });
 

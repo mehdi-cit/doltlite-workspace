@@ -18,7 +18,7 @@ export default defineConfig({
     hookTimeout: 20_000,
     coverage: {
       provider: "v8",
-      include: ["src/**"],
+      include: ["src/**/*.ts"],
       exclude: ["src/index.ts"],
       thresholds: { lines: 90, functions: 90, branches: 85, statements: 90 }
     }

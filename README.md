@@ -62,7 +62,9 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `diff(options?)`, `log(options?)` | What each sandbox changed relative to its source; the sandbox's own commits. |
 | `saveWork(message)` | Commit every sandbox (best effort, safe to repeat). |
 | `previewSync()` / `syncFromSource(options?)` | Pull the source's committed changes into the sandboxes, all or nothing. |
-| `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch, all or nothing. |
+| `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch, all or nothing. `mergeBack({ validate })` runs your own rules on the merged data, with every file locked, before anything is committed. |
+| `agentView()` | A narrowed object to hand to an agent: work, save, preview and sync in the sandboxes; no `mergeBack`, `destroy`, attach, or file paths. |
+| `listSandboxes(path)`, `deleteSandboxes(path, names)`, `compactDatabase(path)` | Housekeeping: find and delete leftover sandboxes (only names with the prefix; work is kept unless `force`), and reclaim space (`dolt_gc`, needs the file to itself). Plain functions. |
 | `new DoltLiteInstance(path, adapter, options?)` | Standalone, unguarded use of one file for the host's own tooling. |
 
 `WORKSPACE_AGENT_GUIDE` (a string) and `describe()` are what you hand to an agent. `toJsonValue(value)` applies the library's JSON encoding to rows. `WORKSPACE_ALLOWED_DOLT_FUNCTIONS` is the guard's allowlist.
@@ -159,7 +161,7 @@ The library stores nothing about your workspace. **Persist your own workspace co
 
 ## Atomicity limits
 
-`saveWork`, the commit phase of `mergeBack`, `syncFromSource` and `destroy` are not atomic across files: DoltLite has no cross-file transaction. If one instance fails, the others have already finished, and the call throws `WorkspaceOperationError` with one outcome per instance (`succeeded`, `failed`, `skipped`; a failed outcome keeps the raw DoltLite error as `cause`). All of them are safe to run again. The prepare phase of `mergeBack` is all or nothing; only the final commit step can be partial, and a re-run finishes it.
+`saveWork`, the commit phase of `mergeBack`, `syncFromSource` and `destroy` are not atomic across files: DoltLite has no cross-file transaction. If one instance fails, the others have already finished, and the call throws `WorkspaceOperationError` with one outcome per instance (`succeeded`, `failed`, `skipped`; a failed outcome keeps the raw DoltLite error as `cause`). All of them are safe to run again. The prepare phase of `mergeBack` is all or nothing; only the final commit step can be partial, and a re-run finishes it. Such an error has `partial: true`: **do not discard the sandboxes then** (that would delete the unmerged files' work); call the same method again.
 
 ## Errors
 

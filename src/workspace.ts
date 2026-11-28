@@ -14,7 +14,7 @@ import { allStatus, listInstances } from "./ops/readonly.js";
 import { saveWork } from "./ops/save.js";
 import { previewSync, syncFromSource } from "./ops/sync.js";
 import { assertNothingUnmerged, deleteSandboxes } from "./ops/teardown.js";
-import type { DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, SyncOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
+import type { AgentInstanceStatus, AgentWorkspace, DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, SyncOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
 
 /**
  * A set of attached DoltLite files, each with a private sandbox branch of the same name (spec 3, 4).
@@ -133,6 +133,36 @@ export class Workspace {
   /** Commit every sandbox (D4, D28). One failure does not stop the others; safe to repeat. */
   saveWork(message: string): Promise<InstanceOutcome[]> {
     return saveWork(this.allInstances(), message);
+  }
+
+  /**
+   * A narrowed object for an agent or other untrusted code: queries and writes in the sandboxes, status, diff, log, describe,
+   * saveWork, the previews and syncFromSource (which changes only the sandboxes). No mergeBack, destroy, detach, attach or
+   * getInstance, and no file paths. The view holds no reference an agent could use to reach the Workspace itself.
+   */
+  agentView(): AgentWorkspace {
+    const strip = <T extends { filePath: string }>(x: T): Omit<T, "filePath"> => {
+      const { filePath: _hidden, ...rest } = x;
+      return rest;
+    };
+    const view: AgentWorkspace = {
+      sandboxBranch: this.sandboxBranchName,
+      queryInstance: (id, sql, params) => this.queryInstance(id, sql, params),
+      executeInstance: (id, sql, params) => this.executeInstance(id, sql, params),
+      describe: async () => {
+        const d = await this.describe();
+        return { sandboxBranch: d.sandboxBranch, sandboxPrefix: d.sandboxPrefix, instances: d.instances.map((i): AgentInstanceStatus => strip(i)) };
+      },
+      listInstances: async () => (await this.listInstances()).map((i) => strip(i)),
+      status: async () => (await this.status()).map((i) => strip(i)),
+      diff: (options) => this.diff(options),
+      log: (options) => this.log(options),
+      saveWork: (message) => this.saveWork(message),
+      previewMerge: (options) => this.previewMerge(options),
+      previewSync: (options) => this.previewSync(options),
+      syncFromSource: (options) => this.syncFromSource(options)
+    };
+    return Object.freeze(view);
   }
 
   /** @internal Snapshot of the attached instances in attach order. */

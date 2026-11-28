@@ -167,7 +167,7 @@ for (const s of statements) await ws.executeInstance(s.db, s.sql, s.params); // 
 await ws.saveWork("a message");              // commit every sandbox
 const preview = await ws.previewMerge();      // would it merge cleanly? nothing changes
 if (!preview.clean) throw new Error("conflict");
-const outcomes = await ws.mergeBack();        // all databases, or none
+const outcomes = await ws.mergeBack({ validate: crossDatabaseRules }); // all databases, or none; rules re-checked on the merged data
 ```
 
 What can go wrong, and what happens (each is a test in `test/examples/realistic.test.ts`):
@@ -177,6 +177,8 @@ What can go wrong, and what happens (each is a test in `test/examples/realistic.
 | A statement fails | Thrown before `saveWork`; `destroy({ discard: true })` drops the sandboxes; no source moved. |
 | A peer (another process, a teammate) changed the same row on `main` meanwhile | `previewMerge` is not clean; nothing is merged in any database. See `examples/ts/02-conflict.ts` for row-level resolutions. |
 | Your own sources of change contradict each other (import vs graph B) | `merge` throws before any SQL runs. |
+| A peer deleted a customer an order points to (no row conflict anywhere) | The `validate` hook (`crossDatabaseRules` in `save.ts`) sees the merged data with every file locked and refuses; nothing is merged. |
+| `mergeBack` committed some databases and failed on others | The error has `partial: true`; `main.ts` then keeps the sandboxes (discarding would lose the rest) so `mergeBack` can be run again. |
 | The process crashes mid-work | The sandboxes survive on disk; a new process resumes them (`examples/ts/03-crash-recovery.ts`). |
 | Hostile or malformed input | Refused at the boundary (`parsePriceList`, mapping `validate`), and values are parameters anyway. |
 

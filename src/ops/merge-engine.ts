@@ -6,7 +6,9 @@ import { lockFiles, notify } from "../internal/registry.js";
 import { isCommitHash } from "../internal/sql.js";
 import type { FailureHook } from "../internal/test-hooks.js";
 import type { DoltLiteInstance } from "../instance.js";
-import type { ConflictReport, InstanceOutcome, MergePreview, ResolutionPlan } from "../types.js";
+import { normalizeRow } from "../internal/json.js";
+import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
+import type { ConflictReport, InstanceOutcome, MergePreview, MergeValidationView, MergeValidator, ResolutionPlan } from "../types.js";
 import { isClean, readConflictReport } from "./report.js";
 import { applyResolutions, validatePlan, type Direction } from "./resolve.js";
 
@@ -19,6 +21,7 @@ export interface EngineOptions {
   includeRows: boolean;
   rowLimit: number;
   hook?: FailureHook | undefined;
+  validate?: MergeValidator | undefined;
 }
 
 export interface EngineResult {
@@ -192,6 +195,15 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
     throw conflictError(slots, blocked, reports, opts.operation);
   }
 
+  // ---- validate hook: rules across databases, on the merged data, every file still locked --------------------------
+  if (opts.validate !== undefined) {
+    const problems = [...((await opts.validate(validationView(slots))) ?? [])].map(String);
+    if (problems.length > 0) {
+      for (const s of slots) s.target?.rollback();
+      throw validationError(slots, problems, reports, opts.operation);
+    }
+  }
+
   // ---- commit phase --------------------------------------------------------------------------------------------
   const outcomes: InstanceOutcome[] = [];
   for (const slot of slots) {
@@ -219,6 +231,40 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
     throw new WorkspaceOperationError(opts.operation, `${opts.operation} committed ${outcomes.filter((o) => o.status === "succeeded").length} instance(s) and failed on ${outcomes.filter((o) => o.status === "failed").length}. Running it again finishes the rest.`, outcomes, reports);
   }
   return { outcomes };
+}
+
+/** Read-only, guarded, one statement per call, on each instance's prepared merge (or its source when nothing was merged). */
+function validationView(slots: Slot[]): MergeValidationView {
+  const byId = new Map(slots.map((s) => [s.inst.id, s]));
+  return Object.freeze({
+    instanceIds: Object.freeze(slots.map((s) => s.inst.id)),
+    query: async (instanceId: string, sql: string, params: unknown[] = []): Promise<unknown[]> => {
+      const slot = byId.get(instanceId);
+      if (slot === undefined || slot.target === undefined) throw new LibraryError("INVALID_ARGUMENT", `validate: no instance "${String(instanceId)}" in this merge.`);
+      if (typeof sql !== "string") throw new LibraryError("INVALID_ARGUMENT", "validate: sql must be a string.", instanceId);
+      if (!Array.isArray(params)) throw new LibraryError("INVALID_ARGUMENT", "validate: params must be an array.", instanceId);
+      const conn = slot.target;
+      const text = sql.slice(skipTrivia(sql));
+      try {
+        conn.setQueryOnly(true);
+        const { stmt, remainder } = conn.prepareCaller(text, true);
+        if (!isOnlyTrivia(remainder)) throw new LibraryError("INVALID_ARGUMENT", "validate: query accepts exactly one statement.", instanceId);
+        stmt.setReadBigInts(true);
+        return stmt.all(...params).map((r) => normalizeRow(r as Record<string, unknown>));
+      } finally {
+        conn.setQueryOnly(false);
+      }
+    }
+  });
+}
+
+function validationError(slots: Slot[], problems: string[], reports: ConflictReport[], operation: string): WorkspaceOperationError {
+  const outcomes: InstanceOutcome[] = slots.map((s) =>
+    s.state === "skipped"
+      ? skippedOutcome(s, "already merged")
+      : { instanceId: s.inst.id, status: "failed", detail: "not merged: refused by validate", error: { message: problems.join("; "), retryable: false } }
+  );
+  return new WorkspaceOperationError(operation, `${operation} was refused by its validate hook (${problems.length} problem(s)): ${problems.slice(0, 5).join("; ")}${problems.length > 5 ? "; ..." : ""}. Nothing was committed anywhere.`, outcomes, reports, problems);
 }
 
 function emptyReport(slot: Slot): ConflictReport {

@@ -200,14 +200,15 @@ export class Conn {
    * lexical pragma check before any prepare, then the EXPLAIN bytecode check. Standalone connections have no guard.
    * Caller statements are never cached (trap 8).
    */
-  prepareCaller(sql: string): CallerStatement {
-    if (this.guarded) {
+  prepareCaller(sql: string, vet = false): CallerStatement {
+    const guarded = this.guarded || vet; // `vet`: apply the guard on an unguarded connection too (a mergeBack validate hook)
+    if (guarded) {
       const lexical = decideLexical(lexStatementStart(sql));
       if (!lexical.allowed) throw new LibraryError(lexical.code, lexical.message);
     }
     const stmt = this.raw.prepare(sql);
     const sourceSQL = stmt.sourceSQL;
-    if (this.guarded) {
+    if (guarded) {
       const rows = this.raw.prepare(`EXPLAIN ${sourceSQL}`).all() as ExplainRow[];
       const decision = decideBytecode(rows, sourceSQL);
       if (!decision.allowed) throw new LibraryError(decision.code, decision.message);
