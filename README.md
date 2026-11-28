@@ -1,6 +1,6 @@
 # doltlite-workspace
 
-Work on several local [DoltLite](https://github.com/dolthub/doltlite) database files at once, each in a private **sandbox branch**, and merge every sandbox back **all or nothing**.
+Work on several local [DoltLite](https://github.com/dolthub/doltlite) database files at once, each in a private **sandbox branch**, and merge every sandbox back together: a conflict in any file means none changes.
 
 DoltLite is SQLite with Dolt-style version control (branches, commits, merges) exposed as SQL functions. This library is a thin, ESM-only TypeScript layer on top of the `@dolthub/doltlite` driver. You import it into your own Node.js server-side application. It is a pure code API: it never calls an LLM or any other third-party service. Code you write, or an agent you control, edits the sandboxes and calls group operations across all attached databases: `saveWork`, `syncFromSource`, `mergeBack`, previews, status, diff and log.
 
@@ -29,10 +29,10 @@ Take a small sales application with three databases: `crm.db` (customers, seen o
           │ sandbox ws-7f3a      │ sandbox ws-7f3a      │ sandbox ws-7f3a
           ▼                      ▼                      ▼
      crm.db                 catalog.db             orders.db       one DoltLite file each
-     main ◄── merge         main ◄── merge         main ◄── merge  all three files, or none
+     main ◄── merge         main ◄── merge         main ◄── merge  checked together: one refusal stops all three
 ```
 
-Nothing your code does reaches `main` until `mergeBack`, and `mergeBack` changes every file or none.
+Nothing your code does reaches `main` until `mergeBack`. `mergeBack` checks every file under its locks first: a conflict, a broken constraint or a failed `validate` rule in any file means no file changes. It is not a cross-file transaction, though (DoltLite has none). The checks pass, then the files are committed one after the other. If the process dies or a file fails during that last step, some files are merged and others are not: the error has `partial: true`, and calling `mergeBack()` again finishes the rest (see [Atomicity limits](#atomicity-limits)).
 
 **The flow of one unit of work** (the same steps whatever the size of your app):
 
@@ -45,7 +45,7 @@ Nothing your code does reaches `main` until `mergeBack`, and `mergeBack` changes
  6  write     executeInstance with parameters (or the mapper: diff → merge → order → toSql)
  7  save      saveWork("…")                    commits every sandbox; main untouched
  8  review    status() · diff() · log() · previewMerge()      nothing changes yet
- 9  publish   mergeBack({ validate })          every file or none; your rules checked under the locks
+ 9  publish   mergeBack({ validate })          all files checked first; a refusal changes none; a re-run finishes a partial merge
 10  end       destroy()                        sandboxes deleted (destroy({ discard: true }) to throw away)
 ```
 
@@ -62,6 +62,13 @@ Nothing your code does reaches `main` until `mergeBack`, and `mergeBack` changes
 ```
 
 The library is plain code you call: no server, no ORM, no network service, no LLM. How rows become objects is your choice: hand-written SQL, your own repository classes, or the optional mapper (`doltlite-workspace/mapper`). An AI agent or other untrusted code gets `ws.agentView()`, which can work and save in the sandboxes but cannot merge.
+
+## Caveats
+
+Read these before you adopt the library.
+
+- **A resolution plan replaces whole rows.** A `resolutions` choice decides a conflicting row as a whole. Suppose you changed a product's `price`, a colleague changed its `name` and its `price`, and you take `"sandbox"`. Your price wins, and **the colleague's new name is reverted without warning**, because DoltLite resolves a conflict row by row, not cell by cell. Changes to *different* columns that do not conflict merge cleanly without any plan. To keep both people's edits on a conflicting row, do not take `"sandbox"`. Instead, take `"source"` in `syncFromSource`, re-read the rows, apply your own change again in your objects, save and merge (GUIDE 7.9).
+- **Everything rests on DoltLite.** Branches, merges, conflict detection and the file format all come from [DoltLite](https://github.com/dolthub/doltlite) (`@dolthub/doltlite`, a young project before 1.0). The library accepts `>=0.51.15 <1.0.0`, refuses a driver whose behaviour breaks the execution guard (see [Driver versions](#driver-versions)), and its test suite records the merge behaviour it relies on. Still, if DoltLite changes its API or merge semantics, or stops being maintained, this library is affected the same way, and it has no other backend. Pin the DoltLite version in production, and run the tests before you upgrade it.
 
 ## Install
 
@@ -94,7 +101,7 @@ await ws.saveWork("price change and invoice");  // commit every sandbox
 try {
   const preview = await ws.previewMerge();      // nothing is changed
   if (!preview.clean) throw new Error("conflicts: see preview.instances");
-  await ws.mergeBack();                         // all instances or none
+  await ws.mergeBack();                         // a refusal in any instance changes none
   await ws.destroy();                           // delete the sandbox branches
 } catch (error) {
   // after a partial merge (some files merged, one failed) keep the sandboxes and call mergeBack() again
@@ -119,8 +126,8 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `describe()`, `listInstances()`, `status()` | Live facts (each instance has `instanceId`, the same value as `id`): branches, uncommitted changes, unmerged commits, behind-source count, dirty source. |
 | `diff(options?)`, `log(options?)` | What each sandbox changed relative to its source; the sandbox's own commits (`commits` is `LogCommit[]`: `commit_hash`, `committer`, `email`, `date`, `message`). |
 | `saveWork(message)` | Commit every sandbox (best effort, safe to repeat). |
-| `previewSync()` / `syncFromSource(options?)` | Pull the source's committed changes into the sandboxes, all or nothing. |
-| `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch, all or nothing. `mergeBack({ validate })` runs your own rules on the merged data, with every file locked, before anything is committed. |
+| `previewSync()` / `syncFromSource(options?)` | Pull the source's committed changes into the sandboxes; a conflict in any instance changes none. |
+| `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch; a refusal in any instance changes none, and a re-run finishes a `partial` one. `mergeBack({ validate })` runs your own rules on the merged data, with every file locked, before anything is committed. |
 | `agentView()` | A narrowed object to hand to an agent: work, save, preview and sync in the sandboxes; no `mergeBack`, `destroy`, attach, or file paths. |
 | `listSandboxes(path)`, `deleteSandboxes(path, names)`, `compactDatabase(path)` | Housekeeping: find and delete leftover sandboxes (only names with the prefix; work is kept unless `force`), and reclaim space (`dolt_gc`, needs the file to itself). Plain functions. |
 | `new DoltLiteInstance(path, adapter, options?)` | Standalone, unguarded use of one file for the host's own tooling. |

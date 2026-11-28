@@ -33,7 +33,7 @@ The code in this guide is run by the repository's test suite (`test/examples/gui
 - Each file is attached as an **instance** with an id you choose (`"crm"`, `"orders"`).
 - Attaching gives every file the same private **sandbox branch**, copied from a **source branch** (usually `main`).
 - You read and write **only the sandbox**. Nothing reaches the real data until you call `mergeBack`.
-- `mergeBack` merges every sandbox into its source branch **all or nothing**: if any database would conflict (or your own `validate` rule says no), none changes.
+- `mergeBack` merges every sandbox into its source branch **all or nothing** as far as refusals go: if any database would conflict (or your own `validate` rule says no), none changes. It is not a cross-file transaction: after every check passes, the files are committed one after the other, so a crash or a failure in that last step leaves a **partial** merge (`WorkspaceOperationError.partial`), which you finish by calling `mergeBack()` again, never by discarding (7.4, 14). In this guide, "all or nothing" always means this.
 - An **execution guard** keeps SQL you run inside the sandbox from escaping it (no switching branches, no commits, no attaching other files).
 
 ```
