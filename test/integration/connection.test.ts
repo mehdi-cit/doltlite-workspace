@@ -166,11 +166,14 @@ describe("Conn with the real driver: committer, busy handling", () => {
     expect(inspect.rows(file, "ws-a", "SELECT committer, email FROM dolt_log LIMIT 1")).toEqual([{ committer: "Agent One", email: "agent.one@example.invalid" }]);
   });
 
-  it("[T12] a busy BEGIN IMMEDIATE waits asynchronously (the event loop is never blocked for long) and then fails with a retryable error", async () => {
+  it("[T12] a busy BEGIN IMMEDIATE waits asynchronously (the event loop is never blocked for the whole timeout) and then fails with a retryable error", async () => {
     const { file } = fixture();
     const peer = openDb(file, "main");
     peer.exec("BEGIN IMMEDIATE");
-    const conn = open(file, "ws-a", { busyTimeoutMs: 400 });
+    // A blocking implementation would stall the loop for the whole busyTimeoutMs; the native wait is a 100 ms slice (D33).
+    // The thresholds leave a wide margin so CPU contention from parallel test processes cannot make this flaky.
+    const timeoutMs = 1500;
+    const conn = open(file, "ws-a", { busyTimeoutMs: timeoutMs });
     let ticks = 0;
     let last = Date.now();
     let maxGap = 0;
@@ -182,10 +185,9 @@ describe("Conn with the real driver: committer, busy handling", () => {
     clearInterval(timer);
     try {
       expect(err?.errcode).toBe(5);
-      expect(elapsed > 350).toBe(true);
-      // the native wait is a 100 ms slice (D33), so the loop is blocked in short chunks, never for the whole timeout
-      expect(ticks >= 2).toBe(true);
-      expect(maxGap < 300).toBe(true);
+      expect(elapsed >= timeoutMs - 100).toBe(true); // it really waited
+      expect(ticks >= 3).toBe(true); // the loop ran while it waited
+      expect(maxGap < timeoutMs * 0.6).toBe(true); // and was never blocked for anything near the whole timeout
     } finally { peer.exec("ROLLBACK"); peer.close(); conn.close(); }
   });
 

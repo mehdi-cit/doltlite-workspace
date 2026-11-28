@@ -1,6 +1,6 @@
 # Traceability
 
-Updated in each phase. Status after Phase 6: probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
+Updated in each phase. Status after Phase 7 (scenarios in `test/scenarios/`): probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
 
 ## Spec tests (1 to 37) -> tests
 
@@ -30,14 +30,14 @@ Updated in each phase. Status after Phase 6: probes, foundation tests, the integ
 | 24, 33 | [P16] | `save-status.test.ts` [T33]; `standalone-instance.test.ts` (commit return value, status columns) |
 | 25 | [P17] | `branch-model.test.ts` [T25] |
 | 26 | [P18] | Phase 9 (optional) |
-| 28 | `p02-guard-feasibility.test.ts` [P02] to [P02f] (redefined, DEVIATIONS 1) | `guard.test.ts`, `connection.test.ts` [T28]; `query-execute.test.ts` [T28] through executeInstance, queryInstance and getInstance(id).execute; S07 in Phase 7 |
+| 28 | `p02-guard-feasibility.test.ts` [P02] to [P02f] (redefined, DEVIATIONS 1) | `guard.test.ts`, `connection.test.ts` [T28]; `query-execute.test.ts` [T28]; `s06-s08.test.ts` [S07] (agent escape attempts) |
 | 29 | [P05] | `merge-back.test.ts` [T29] (peer writes at once after mergeBack), crash-after-prepare test |
 | 30 | | `merge-back.test.ts` [T10][T30] (unique violation), `merge-engine.test.ts` (violations with and without a raised error) |
 | 31 | [P11] | `diff-log.test.ts` [T31] (quotes in branch and table names); every diff and log call binds its ranges |
 | 32 | [P20] | `branch-model.test.ts` [T32] (ignored content refuses destroy; nonlocal refuses attach) |
 | 35 | [P22] | `query-execute.test.ts` (native values); `diff-log.test.ts` [T35] (JSON encoding in diff rows); S11 in Phase 7 |
-| 36 | | Phase 7 (S10) |
-| 37 | | Phase 7 (S01, S02) |
+| 36 | | `s09-s12.test.ts` [S10][T36] (peer process holds the lock, timer keeps ticking, call succeeds after release) |
+| 37 | | `s01-s02.test.ts` [S01][S02] (ignored tables unchanged through save, sync, merge, destroy, also when a peer changes them) |
 
 ## Decisions (D1 to D41) -> tests
 
@@ -100,4 +100,21 @@ Updated in each phase. Status after Phase 6: probes, foundation tests, the integ
 | D29 (nonlocal rule introduced by the source is refused) | `sync.test.ts` [T32] |
 | D13 (re-run after an injected commit failure) | `sync.test.ts` [T13] |
 
-Decisions with later phases: D16 (hints), D22/T17 (smoke), D38 (guide), D40, D41 (scenarios).
+## Scenarios (PROMPT 9.6) -> file and covered tests
+
+| Scenario | File | Spec tests / decisions |
+|---|---|---|
+| S01 | `test/scenarios/s01-s02.test.ts` | T37, D3, D4, D15 |
+| S02 | `test/scenarios/s01-s02.test.ts` | T37, D18, D41 |
+| S03 | `test/scenarios/s03-s05.test.ts` | T01, T02, T10, D3, D14 |
+| S04 | `test/scenarios/s03-s05.test.ts` | T04, T34, D3a, D3b, D30 |
+| S05 | `test/scenarios/s03-s05.test.ts` | D18 |
+| S06 | `test/scenarios/s06-s08.test.ts` | D20, D27, D29, T32 |
+| S07 | `test/scenarios/s06-s08.test.ts` | T28, D26, D39 |
+| S08 | `test/scenarios/s06-s08.test.ts` | T14, D2 |
+| S09 | `test/scenarios/s09-s12.test.ts` | T13, D3, D5, D35 |
+| S10 | `test/scenarios/s09-s12.test.ts` | T12, T36, D33 |
+| S11 | `test/scenarios/s09-s12.test.ts` | T35, D31 |
+| S12 | `test/scenarios/s09-s12.test.ts` | T22, D24, D29, D34 |
+
+Decisions with later phases: D16 (hints), D22/T17 (smoke), D38 (guide), D40 (export surface), D41 is covered by S01, S02 and S06.
