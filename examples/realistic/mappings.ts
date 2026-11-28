@@ -27,9 +27,10 @@ export const accountsMapping: Mapping = defineMapping({
       source: "activeCustomers",
       key: ["id"],
       fromRow: (r, ctx) => new Customer(String(r.id), String(r.display_name), r.tier as Tier, String(ctx.lookup("customerRegions", { customer_id: r.id })?.region ?? "unknown")),
-      // only the columns this view knows: credit_limit_cents, internal_notes and active are never in these rows, so they are never written
+      // only the columns this view knows. credit_limit_cents and internal_notes are not listed, so they are never written.
+      // `active` is listed because closing a customer is a legitimate change made through this view.
       toRows: (c: Customer) => [
-        { target: T.customers, key: { id: c.id }, row: { id: c.id, display_name: c.name, tier: c.tier } },
+        { target: T.customers, key: { id: c.id }, row: { id: c.id, display_name: c.name, tier: c.tier, active: c.active ? 1 : 0 } },
         { target: T.addresses, key: { customer_id: c.id, kind: "default" }, row: { customer_id: c.id, kind: "default", region: c.region } }
       ],
       tables: [T.customers, T.addresses],

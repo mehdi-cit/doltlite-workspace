@@ -72,6 +72,8 @@ export class Customer {
   name: string;
   tier: Tier;
   region: string;
+  /** The subset only shows active customers, so a customer you read is active until you close it. */
+  active = true;
   orders = new Map<number, Order>();
   private pending = 0;
   constructor(id: string | undefined, name: string, tier: Tier, region: string) {
@@ -81,6 +83,8 @@ export class Customer {
     this.region = region;
   }
   upgrade(to: Tier): void { this.tier = to; }
+  /** Closing writes active = 0: the customer drops out of the subset on the next read. */
+  close(): void { this.active = false; }
   /** An order without an id yet is kept under a temporary negative key until the mapping gives it one. */
   addOrder(order: Order): void { this.orders.set(order.id ?? --this.pending, order); }
 }

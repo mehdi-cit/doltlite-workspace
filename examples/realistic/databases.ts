@@ -1,5 +1,5 @@
 // The three databases of the example, created from scratch when missing. All data is synthetic.
-//   crm.db      customers (some inactive, with columns the app must never touch), addresses, interactions (5,000 rows)
+//   crm.db      customers (some inactive, with columns the app never reads and so never writes), addresses, interactions (5,000 rows)
 //   catalog.db  categories, products, product_categories
 //   orders.db   orders, order_lines (customer_id points into crm.db, product_id into catalog.db)
 import path from "node:path";

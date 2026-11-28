@@ -1,4 +1,5 @@
-// The queries. crm.db is a READ-ONLY SUBSET: the app sees only two views of it (Q1 and Q2). It never selects inactive customers,
+// The queries. crm.db is a SUBSET: the app READS only two views of it (Q1 and Q2), but what it sees it may change, add or delete.
+// It never selects inactive customers,
 // credit_limit_cents, internal_notes or the interactions table. Everything is a plain SELECT through the workspace's read-only query.
 import type { Row, RowTarget, RowsBySource } from "doltlite-workspace/mapper";
 import type { Workspace } from "doltlite-workspace";

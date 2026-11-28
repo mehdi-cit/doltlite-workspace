@@ -19,7 +19,7 @@ The code that turns rows into objects and objects back into rows is a **generic,
 
 | Topic | Decision |
 |---|---|
-| Subset rule | **(decided)** The subset is **read-only**: the two queries limit what the app *reads*; writes go to the underlying tables. Guaranteed untouched: tables the app never reads. In addition (by design of the change set, not by restriction), an update only writes the columns that actually changed, so columns the app never read keep their values. |
+| Subset rule | **(decided, wording corrected)** A subset limits what the app *reads*, not what it can change. Data seen through the queries is fully writable: update, insert, delete and even change a column the query filters on (the row then leaves the subset). Writes go to the underlying tables and carry only the changed columns. Guaranteed untouched: columns and rows the app never reads, and tables it never uses. |
 | Composition | **(decided)** **One database feeds both graphs.** Shared data must be written back once and consistently. |
 | Write-back format | **(decided)** The mapper produces a **neutral change set**: per target table, inserts, updates (key plus changed columns only) and deletes. Turning it into SQL is a separate, optional step. |
 | Location | **(decided)** The mapper lives in its own folder **and is exported by `doltlite-workspace`** as a subpath. It stays independent: no imports from the rest of the library, no dependency on DoltLite or SQL in its core. The example lives in its own folder. |
@@ -62,7 +62,7 @@ test/examples/realistic.test.ts end-to-end run of the example on real files with
 | `catalog.db` | `categories`, `products(id, sku, name, price_cents, active)`, `product_categories` | Read fully. **Feeds both graphs** (decided shared source). |
 | `orders.db` | `orders(id, customer_id, placed_at, status)`, `order_lines(order_id, line_no, product_id, qty, unit_price_cents)` | Read fully. Cross-database references: `customer_id` points into `crm.db`, `product_id` into `catalog.db`. |
 
-Hidden columns have defaults, so inserting a customer without knowing them is valid, which the read-only subset rule requires. Seeds are made of synthetic values such as `cust-0001` and `sku-000123`, never personal data.
+Hidden columns have defaults, so inserting a customer without knowing them is valid, which the subset rule requires (hidden columns are never written). Seeds are made of synthetic values such as `cust-0001` and `sku-000123`, never personal data.
 
 ## 5. The two independent object graphs, and objects from outside
 
@@ -109,7 +109,7 @@ A **declarative shorthand** (`fields: { name: "display_name", price: field("pric
 | Keys of new objects | `keyOf(obj)` reads the key; an optional `newKey(obj, ctx)` callback assigns one (for example the next integer from the snapshot, or `cust-` plus a counter). Without both, a missing key is a typed error. |
 | Moves between parents | A child moved to another parent becomes an update of its foreign key, not a delete plus insert. |
 | Validation | Optional `validate(obj, ctx)` per entity, run before a change set is produced; errors are typed and name the entity and key. |
-| Partial updates | An update carries **only the changed columns**, which keeps columns the app never read unchanged (section 2, read-only subset). |
+| Partial updates | An update carries **only the changed columns**, which keeps columns the app never read unchanged (section 2, subset rule). |
 
 ### 6.3 API sketch
 

@@ -255,7 +255,7 @@ Five short runnable scripts show the flows that are easiest to get wrong. Each e
 | [`03-crash-recovery.ts`](examples/ts/03-crash-recovery.ts) | [`.mjs`](examples/03-crash-recovery.mjs) | A process dies mid-work; a new one resumes the same sandbox with `resume: true` and finishes the job. |
 | [`04-agent.ts`](examples/ts/04-agent.ts) | [`.mjs`](examples/04-agent.mjs) | Handing a workspace to an agent: `WORKSPACE_AGENT_GUIDE`, `describe()`, the guard refusing escape attempts, reviewing the agent's work before you merge. |
 | [`05-create-database.ts`](examples/ts/05-create-database.ts) | [`.mjs`](examples/05-create-database.mjs) | An app creates its own small databases on first start (create if missing, a bad schema leaving nothing behind) and then works on them through a workspace. |
-| [`realistic/`](examples/realistic/) | (TypeScript only) | A small application: three databases created if missing (one exposed only as a read-only subset through two queries), two independent object graphs plus a JSON import mapped with the mapper, one safe write-back with an integrity proof. |
+| [`realistic/`](examples/realistic/) | (TypeScript only) | A small application: three databases created if missing (one seen only through two queries, yet fully writable through them), two independent object graphs plus a JSON import mapped with the mapper, one safe write-back with an integrity proof. |
 
 Build the package first, then run a script with plain `node`. No extra tool is needed, because Node strips the types itself:
 

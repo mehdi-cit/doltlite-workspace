@@ -29,9 +29,9 @@ describe("examples/realistic: the example application", () => {
     const dir = makeTempDir("dlw-real-");
     const result = await run({ dataDir: dir, log: (l) => lines.push(l) });
     expect(result.created).toEqual({ crm: true, catalog: true, orders: true });
-    expect(result.counts).toEqual({ inserts: 14, updates: 7, deletes: 3 });
-    expect(result.statements).toBe(24);
-    expect(result.checks.length).toBeGreaterThanOrEqual(15);
+    expect(result.counts).toEqual({ inserts: 14, updates: 8, deletes: 5 });
+    expect(result.statements).toBe(27);
+    expect(result.checks.length).toBeGreaterThanOrEqual(16);
     expect(result.checks.filter((c) => !c.ok)).toEqual([]);
     expect(lines).toContain("databases: crm=created, catalog=created, orders=created");
     expect(lines).toContain("mergeBack: crm=succeeded, catalog=succeeded, orders=succeeded");
@@ -50,6 +50,10 @@ describe("examples/realistic: the example application", () => {
       { id: "cust-0008", active: 0, credit_limit_cents: 10000, internal_notes: "account closed" }
     ]);
     expect(get("crm", "SELECT tier FROM customers WHERE id = 'cust-0002'")[0]?.tier).toBe("enterprise");
+    // closed through the view (a column the view filters on), hidden columns kept; deleted outright; both leave the subset
+    expect(get("crm", "SELECT active, credit_limit_cents, internal_notes FROM customers WHERE id = 'cust-0004'")).toEqual([{ active: 0, credit_limit_cents: 80000, internal_notes: "prefers email" }]);
+    expect(get("crm", "SELECT count(*) AS n FROM customers WHERE id = 'cust-0005'")[0]?.n).toBe(0);
+    expect(get("crm", "SELECT count(*) AS n FROM interactions WHERE customer_id = 'cust-0005'")[0]?.n).toBeGreaterThan(0); // hidden history of a deleted customer is not ours to remove
     expect(get("crm", "SELECT id, active, credit_limit_cents, internal_notes FROM customers WHERE id = 'cust-0009'")).toEqual([{ id: "cust-0009", active: 1, credit_limit_cents: 0, internal_notes: "" }]);
     expect(get("orders", "SELECT id, customer_id FROM orders WHERE id IN (104, 105, 106) ORDER BY id")).toEqual([
       { id: 104, customer_id: "cust-0007" },
@@ -156,8 +160,8 @@ describe("examples/realistic: run as a consumer would (built package, plain node
       expect(stderr).toBe("");
       expect(r.status).toBe(0);
       expect(r.stdout).toContain("databases: crm=created, catalog=created, orders=created");
-      expect(r.stdout).toContain("change set: 14 inserts, 7 updates, 3 deletes in 7 tables, 24 statements");
-      expect(r.stdout).toContain("all 15 integrity checks passed");
+      expect(r.stdout).toContain("change set: 14 inserts, 8 updates, 5 deletes in 7 tables, 27 statements");
+      expect(r.stdout).toContain("all 16 integrity checks passed");
     }
   });
 

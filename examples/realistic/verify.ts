@@ -30,8 +30,8 @@ interface Ops { inserts?: Row[]; updates?: { key: Row; set: Row }[]; deletes?: R
 
 /** What the scenario must have changed, written out by hand (not derived from the mapper). */
 export const EXPECTED: Record<string, Ops> = {
-  "crm.customers": { inserts: [{ id: "cust-0009", display_name: "Customer Nine", tier: "free", active: 1, credit_limit_cents: 0, internal_notes: "" }], updates: [{ key: { id: "cust-0002" }, set: { tier: "enterprise" } }] },
-  "crm.addresses": { inserts: [{ customer_id: "cust-0009", kind: "default", region: "east", street: "" }], updates: [{ key: { customer_id: "cust-0003", kind: "default" }, set: { region: "south" } }] },
+  "crm.customers": { inserts: [{ id: "cust-0009", display_name: "Customer Nine", tier: "free", active: 1, credit_limit_cents: 0, internal_notes: "" }], updates: [{ key: { id: "cust-0002" }, set: { tier: "enterprise" } }, { key: { id: "cust-0004" }, set: { active: 0 } }], deletes: [{ id: "cust-0005" }] },
+  "crm.addresses": { inserts: [{ customer_id: "cust-0009", kind: "default", region: "east", street: "" }], updates: [{ key: { customer_id: "cust-0003", kind: "default" }, set: { region: "south" } }], deletes: [{ customer_id: "cust-0005", kind: "default" }] },
   "orders.orders": { inserts: [{ id: 106, customer_id: "cust-0009", placed_at: "2025-04-01T09:00:00.000Z", status: "new" }], deletes: [{ id: 101 }] },
   "orders.order_lines": {
     inserts: [
@@ -101,10 +101,15 @@ export function verify(before: State, after: State, changedTables: Record<string
 
   // 3. hidden data untouched
   add("crm.interactions: untouched (same table hash, same row count)", before.interactionsHash === after.interactionsHash && before.interactionsCount === after.interactionsCount, `${after.interactionsCount} rows`);
-  const hiddenOf = (s: State): string[] => canonical((s.dump["crm.customers"] ?? []).filter((r) => String(r.id) !== "cust-0009").map((r) => ({ id: r.id, active: r.active, credit_limit_cents: r.credit_limit_cents, internal_notes: r.internal_notes })));
-  add("crm.customers: active, credit_limit_cents and internal_notes of every existing customer unchanged", JSON.stringify(hiddenOf(before)) === JSON.stringify(hiddenOf(after)));
-  const inactive = (s: State) => canonical((s.dump["crm.customers"] ?? []).filter((r) => Number(r.active) === 0));
-  add("crm: inactive customers unchanged", JSON.stringify(inactive(before)) === JSON.stringify(inactive(after)));
+  // columns the view never writes stay as they were, for every customer that still exists (cust-0005 was deleted, cust-0009 is new)
+  const hiddenOf = (s: State): string[] => canonical((s.dump["crm.customers"] ?? []).filter((r) => !["cust-0005", "cust-0009"].includes(String(r.id))).map((r) => ({ id: r.id, credit_limit_cents: r.credit_limit_cents, internal_notes: r.internal_notes })));
+  add("crm.customers: credit_limit_cents and internal_notes of every surviving customer unchanged", JSON.stringify(hiddenOf(before)) === JSON.stringify(hiddenOf(after)));
+  // `active` changed for exactly one customer: the one the scenario closed
+  const activeOf = (s: State): string[] => canonical((s.dump["crm.customers"] ?? []).filter((r) => String(r.id) !== "cust-0009" && String(r.id) !== "cust-0005").map((r) => ({ id: r.id, active: String(r.id) === "cust-0004" ? "expected to change" : r.active })));
+  add("crm.customers: active unchanged except for the customer that was closed", JSON.stringify(activeOf(before)) === JSON.stringify(activeOf(after)));
+  const inactiveIds = (before.dump["crm.customers"] ?? []).filter((r) => Number(r.active) === 0).map((r) => String(r.id));
+  const inactive = (s: State) => canonical((s.dump["crm.customers"] ?? []).filter((r) => inactiveIds.includes(String(r.id))));
+  add("crm: customers that were already inactive (never read) unchanged", JSON.stringify(inactive(before)) === JSON.stringify(inactive(after)));
   const hiddenOrders = (s: State) => canonical((s.dump["orders.orders"] ?? []).filter((r) => ["cust-0007", "cust-0008"].includes(String(r.customer_id))));
   add("orders: orders of the hidden customers unchanged", JSON.stringify(hiddenOrders(before)) === JSON.stringify(hiddenOrders(after)));
 

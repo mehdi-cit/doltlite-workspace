@@ -6,7 +6,10 @@ import { productFromRow } from "./mappings.ts";
 export type AccountsGraph = { customer: Customer[] };
 export type CatalogGraph = { category: Category[]; product: Product[] };
 
-/** Graph A: a new customer with an order of two lines, a tier upgrade through the class's own method, one more line, a cancelled order removed, a region change. */
+/**
+ * Graph A: a new customer with an order of two lines, a tier upgrade through the class's own method, one more line, a cancelled order
+ * removed, a region change, a customer closed (active = 0: it leaves the subset) and a customer deleted outright.
+ */
 export function editAccounts(graph: AccountsGraph, productRows: readonly Row[]): void {
   const product = (id: number): Product => {
     const row = productRows.find((r) => Number(r.id) === id);
@@ -30,6 +33,8 @@ export function editAccounts(graph: AccountsGraph, productRows: readonly Row[]):
   (byId("cust-0001").orders.get(100) as Order).addLine(product(5), 1);
   byId("cust-0001").orders.delete(101); // the cancelled order goes, with its lines
   byId("cust-0003").region = "south";
+  byId("cust-0004").close(); // written as active = 0, a column the view filters on
+  graph.customer.splice(graph.customer.indexOf(byId("cust-0005")), 1); // deleted: its customer and address rows go
 }
 
 /** Graph B: a new category with two new products, a rename, two price changes, a deactivation, one link removed and one added. */
