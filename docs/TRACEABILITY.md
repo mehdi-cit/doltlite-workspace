@@ -132,3 +132,7 @@ Updated in each phase. Status after Phase 9 (`hints.test.ts`), Phase 8 (`public-
 | D31 (hints are JSON-serializable, large integers as decimal strings) | `hints.test.ts` |
 
 Every behavior-defining decision D1 to D41 appears above or in an earlier table, except the ones that only describe removed or superseded material (D21, D36, D37).
+
+## Examples
+
+`test/examples/examples.test.ts` builds the package and runs every script in `examples/` (quick tour, conflict, crash recovery, agent), checking their key output on Node 24 and Node 22.12.0. It also checks that every example has expectations, so a new script cannot be added untested.

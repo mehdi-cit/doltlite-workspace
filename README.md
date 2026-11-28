@@ -205,6 +205,19 @@ The package is **ESM-only** and has no top-level `await`, so:
 
 Why not a dual build: the library keeps process-wide state (the write mutex, in a registry on `globalThis` under `Symbol.for('doltlite-workspace.registry')`), and two builds loaded side by side would keep two separate mutexes. The registry carries a format version and throws if an incompatible copy is found.
 
+## Examples
+
+Four short runnable scripts in [`examples/`](examples/) show the flows that are easiest to get wrong. They import the package like your code would, make their own throwaway demo databases, and print what happens. Build first (`npm run build`), then run any of them with plain `node`:
+
+| Script | Shows |
+|---|---|
+| [`01-quick-tour.mjs`](examples/01-quick-tour.mjs) | Attach two databases, edit, save, diff, preview, merge back, destroy. |
+| [`02-conflict.mjs`](examples/02-conflict.mjs) | A peer changes the same row: the blocked `mergeBack`, the preview with rows, and a row-level resolution (plus where `force` fits). |
+| [`03-crash-recovery.mjs`](examples/03-crash-recovery.mjs) | A process dies mid-work; a new one resumes the same sandbox with `resume: true` and finishes the job. |
+| [`04-agent.mjs`](examples/04-agent.mjs) | Handing a workspace to an agent: `WORKSPACE_AGENT_GUIDE`, `describe()`, the guard refusing escape attempts, reviewing the agent's work before you merge. |
+
+The examples are part of the test suite (`test/examples`), so they cannot go stale.
+
 ## Development
 
 `npm run check` runs the type check and the test suite with coverage thresholds on Node. `npm run test:bun` exists for experiments only. Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).
