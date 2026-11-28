@@ -136,3 +136,7 @@ Every behavior-defining decision D1 to D41 appears above or in an earlier table,
 ## Examples
 
 `test/examples/examples.test.ts` builds the package and runs every script in `examples/` (JavaScript) and `examples/ts/` (TypeScript: quick tour, conflict, crash recovery, agent), type-checks the TypeScript ones strictly, and checks the key output of both variants on Node 24 and Node 22.12.0. It also checks that every example has expectations, so a new script cannot be added untested.
+
+## createDatabase (DEVIATIONS 33)
+
+`test/integration/create-database.test.ts` (14 tests): schema committed and visible in a sandbox, no-schema database attachable and not dirty, commit message and committer, no leftover files, odd paths, standalone use, FILE_EXISTS and every refusal, a failing schema leaving nothing behind, two creators racing, and the never-committed hand-made file looking dirty. `examples/ts/05-create-database.ts` and its `.mjs` twin run in `test/examples`.

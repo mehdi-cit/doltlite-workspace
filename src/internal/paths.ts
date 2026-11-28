@@ -4,6 +4,17 @@ import { LibraryError } from "../errors.js";
 
 const MEMORY = /(^:memory:$)|(:memory:)|(mode=memory)/i;
 
+/** The shared refusals for a caller-supplied database path: not a string, in-memory or temp, or a `file:` URI. */
+export function rejectUnsupportedPath(input: string): void {
+  if (typeof input !== "string") throw new LibraryError("INVALID_ARGUMENT", "A database path must be a string.");
+  if (input === "" || MEMORY.test(input)) {
+    throw new LibraryError("UNSUPPORTED_DATABASE", "In-memory and temporary databases are not supported.");
+  }
+  if (/^file:/i.test(input)) {
+    throw new LibraryError("INVALID_ARGUMENT", "file: URIs are not accepted. Pass a plain file system path.");
+  }
+}
+
 /**
  * Validate a caller-supplied file path and return its canonical form (spec 4.3, D34).
  * - in-memory and temp databases: UNSUPPORTED_DATABASE
@@ -12,19 +23,13 @@ const MEMORY = /(^:memory:$)|(:memory:)|(mode=memory)/i;
  * The canonical path (`realpath`) is the mutex key, so symlinks and relative paths share one mutex.
  */
 export function canonicalizePath(input: string): string {
-  if (typeof input !== "string") throw new LibraryError("INVALID_ARGUMENT", "A database path must be a string.");
-  if (input === "" || MEMORY.test(input)) {
-    throw new LibraryError("UNSUPPORTED_DATABASE", "In-memory and temporary databases are not supported.");
-  }
-  if (/^file:/i.test(input)) {
-    throw new LibraryError("INVALID_ARGUMENT", "file: URIs are not accepted. Pass a plain file system path.");
-  }
+  rejectUnsupportedPath(input);
   const absolute = path.resolve(input);
   let stat: fs.Stats;
   try {
     stat = fs.statSync(absolute);
   } catch {
-    throw new LibraryError("FILE_NOT_FOUND", `The database file does not exist: ${absolute}. The library never creates a database.`);
+    throw new LibraryError("FILE_NOT_FOUND", `The database file does not exist: ${absolute}. The library only creates a database when you call createDatabase.`);
   }
   if (!stat.isFile()) throw new LibraryError("INVALID_ARGUMENT", `Not a file: ${absolute}`);
   return fs.realpathSync.native(absolute);

@@ -34,6 +34,15 @@ const EXPECTED: Record<string, string[]> = {
     "mergeBack: catalog=succeeded, billing=succeeded",
     "done"
   ],
+  "05-create-database": [
+    "first start: notes=created, tags=created",
+    "second start: notes=already there, tags=already there",
+    "files in the folder: notes.db, tags.db",
+    "bad schema: table t already exists (broken.db exists: false)",
+    "saveWork: notes=succeeded, tags=skipped",
+    "mergeBack: notes=succeeded, tags=skipped",
+    "done"
+  ],
   "04-agent": [
     "agent tried to switch branch: NOT_ALLOWED_IN_WORKSPACE",
     "agent tried to commit directly: NOT_ALLOWED_IN_WORKSPACE",

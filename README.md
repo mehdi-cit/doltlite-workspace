@@ -15,7 +15,7 @@ DoltLite is SQLite with Dolt-style version control (branches, commits, merges) e
 npm install doltlite-workspace @dolthub/doltlite
 ```
 
-`@dolthub/doltlite` is a peer dependency (verified with `0.51.15`; any newer 0.x version is accepted and checked at run time, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0` (the test suite and the smoke test pass on 22.12.0 and on 24). Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
+`@dolthub/doltlite` is a peer dependency (verified with `0.51.15`; any newer 0.x version is accepted and checked at run time, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0` (the test suite and the smoke test pass on 22.12.0 and on 24). Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. A DoltLite database is one file: create it with `createDatabase` (see [Managing database files](#managing-database-files)) or with the driver or the `doltlite` CLI.
 
 > **Bun is not supported.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`). It is reproducible with the driver alone and does not happen on Node. Details: [docs/BUN_CRASH.md](docs/BUN_CRASH.md).
 
@@ -50,6 +50,7 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 
 | Method | What it does |
 |---|---|
+| `createDatabase(path, { schema?, commitMessage?, committer? })` | Create a new DoltLite database file with your schema committed. Never overwrites. A plain function, not a Workspace method. |
 | `attachInstance(id, path, options?)` | Attach a file: resolve the source branch, create (or `resume`) the sandbox. |
 | `detachInstance(id, { discard? })`, `destroy({ discard? })` | Delete sandbox branches and close connections. Refuse with `UNMERGED_WORK` unless `discard: true`. |
 | `getInstance(id)` | The `DoltLiteInstance` of one attached file. |
@@ -64,11 +65,44 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 
 `WORKSPACE_AGENT_GUIDE` (a string) and `describe()` are what you hand to an agent. `toJsonValue(value)` applies the library's JSON encoding to rows. `WORKSPACE_ALLOWED_DOLT_FUNCTIONS` is the guard's allowlist.
 
+## Managing database files
+
+**Where they live.** Wherever you decide: you pass the path of each file, and the library never chooses, moves or deletes a file. The folder must already exist. (The library's own tests and examples use throwaway files in your OS temp folder and delete them.)
+
+**What a database is.** One `.db` file holds everything: the tables, the whole history and every branch, **including the sandbox branches**. While the file is open DoltLite keeps a small hidden sidecar next to it, `.<name>.db-lock` (its write lock). Leave it alone and keep it out of version control; there is no write-ahead log. So one database means one file to copy, back up or delete.
+
+**Creating a database.** `createDatabase` is the one place the library creates a file:
+
+```ts
+import { createDatabase, Workspace } from "doltlite-workspace";
+
+const file = await createDatabase("./data/notes.db", {
+  schema: "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT NOT NULL);", // optional, several statements allowed
+  commitMessage: "notes schema v1",                                           // optional
+  committer: { name: "My App", email: "app@example.invalid" }                 // optional
+});
+
+const ws = new Workspace({ defaultSourceBranch: "main" });
+await ws.attachInstance("notes", file); // createDatabase returns the canonical path
+```
+
+- **It commits.** A sandbox starts at the source branch's *committed* tip, so tables that are not committed are not in it. `createDatabase` always makes the first commit, with or without a schema. If you create a file by hand (with the driver or the CLI), run `SELECT dolt_commit('-A', '--allow-empty', '-m', 'first commit')` once, otherwise the file looks dirty to a workspace and `mergeBack` refuses with `SOURCE_DIRTY`.
+- **It never overwrites.** An existing file (of any kind) is `FILE_EXISTS` and stays untouched, so calling it on every start of your app is safe: catch `FILE_EXISTS` to mean "already there" (see `examples/ts/05-create-database.ts`).
+- **It leaves nothing half-built.** The database is built under a temporary name and put in place only when complete. A schema that fails gives you DoltLite's own error, and no file, temporary file or lock file remains. Two creators racing for one path: exactly one wins, the other gets `FILE_EXISTS`.
+- **The schema is your own trusted SQL**, run without the workspace guard, which protects code that works *inside* a workspace. Do not pass untrusted text as the schema.
+- A missing folder is `INVALID_ARGUMENT`, `file:` URIs are refused, `:memory:` is `UNSUPPORTED_DATABASE`.
+
+**Existing SQLite files.** A plain SQLite file has no version control and is refused (`NOT_A_DOLTLITE_DATABASE`). To bring its data over, create a DoltLite database and copy the tables with the `doltlite` CLI (`ATTACH` the old file, then `INSERT INTO ... SELECT`; see the DoltLite page "Using existing SQLite databases"). The CLI ships inside the driver package; `binPath()` from `@dolthub/doltlite` returns its location.
+
+**Copies and backups.** Use the CLI's `.backup` command, which works within one format, or copy the single file while no process has it open. A copy contains any sandboxes that exist at that moment. Deleting a sandbox does not shrink the file: space comes back when you run `dolt_gc` yourself (for example through a standalone `DoltLiteInstance`) while no writer is active.
+
+**Deleting.** Delete the file yourself when no process has it open. `destroy` and `detachInstance` only delete sandbox *branches*, never files and never source branches.
+
 ## Branches and naming
 
 - **Source branch** is resolved in strict order: `attachInstance(…, { sourceBranch })`, then `{ config: { defaultSourceBranch } }`, then `new Workspace({ defaultSourceBranch })`. If none gives a name, `NO_SOURCE_BRANCH`. A branch that does not exist is `SOURCE_BRANCH_MISSING`.
 - **Sandbox naming.** Every sandbox name starts with a prefix (`ws-` by default, `sandboxPrefix`). Generated names look like `ws-k3f9a2xq`. A custom `sandboxBranchName` is used verbatim but must start with the prefix, otherwise `INVALID_SANDBOX_NAME`. The prefix is the only signal, stored nowhere, by which other tools (the hints module, cleanup scripts) recognize a workspace's branch, and it lets them compare with `substr` instead of guessing. All instances of a workspace share one sandbox name. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
-- **File paths** are plain file system paths. `file:` URIs are refused (`INVALID_ARGUMENT`), `:memory:` and temp databases are `UNSUPPORTED_DATABASE`, a missing file is `FILE_NOT_FOUND` (nothing is ever created), and a stock SQLite file is `NOT_A_DOLTLITE_DATABASE`. Paths and branch names may contain `@`; the library keeps them as separate fields.
+- **File paths** are plain file system paths. `file:` URIs are refused (`INVALID_ARGUMENT`), `:memory:` and temp databases are `UNSUPPORTED_DATABASE`, a missing file is `FILE_NOT_FOUND` (attach never creates one; use `createDatabase`), and a stock SQLite file is `NOT_A_DOLTLITE_DATABASE`. Paths and branch names may contain `@`; the library keeps them as separate fields.
 
 ## Transactions: what one call means
 
@@ -141,7 +175,8 @@ Library errors have a `code`:
 | `UNSAVED_WORK` / `SOURCE_DIRTY` | Uncommitted sandbox changes / uncommitted changes on a source branch. |
 | `UNMERGED_WORK` | `detachInstance` / `destroy` would delete work that is not merged (commits, uncommitted changes, or content in ignored tables). |
 | `TRANSACTION_CONTROL_NOT_ALLOWED` / `NOT_ALLOWED_IN_WORKSPACE` | The guard refused transaction control / any other refused function, table or action (named in the message). |
-| `FILE_NOT_FOUND`, `NOT_A_DOLTLITE_DATABASE`, `UNSUPPORTED_DATABASE` | Bad file (see Branches and naming). |
+| `FILE_NOT_FOUND`, `NOT_A_DOLTLITE_DATABASE`, `UNSUPPORTED_DATABASE` | Bad file (see Branches and naming). A missing file is never created by `attachInstance`; use `createDatabase`. |
+| `FILE_EXISTS` | `createDatabase` refuses to overwrite a file that already exists. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot support the guard. |
 | `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, …). |
 
@@ -207,7 +242,7 @@ Why not a dual build: the library keeps process-wide state (the write mutex, in 
 
 ## Examples
 
-Four short runnable scripts show the flows that are easiest to get wrong. Each exists twice with the same output: **TypeScript** in [`examples/ts/`](examples/ts/) (strict types, the way your server-side app would use the library) and plain **JavaScript** in [`examples/`](examples/). They import `doltlite-workspace` like your code would, make their own throwaway demo databases, and print what happens.
+Five short runnable scripts show the flows that are easiest to get wrong. Each exists twice with the same output: **TypeScript** in [`examples/ts/`](examples/ts/) (strict types, the way your server-side app would use the library) and plain **JavaScript** in [`examples/`](examples/). They import `doltlite-workspace` like your code would, make their own throwaway demo databases, and print what happens.
 
 | TypeScript | JavaScript | Shows |
 |---|---|---|
@@ -215,6 +250,7 @@ Four short runnable scripts show the flows that are easiest to get wrong. Each e
 | [`02-conflict.ts`](examples/ts/02-conflict.ts) | [`.mjs`](examples/02-conflict.mjs) | A peer changes the same row: the blocked `mergeBack`, the preview with rows, and a row-level resolution (plus where `force` fits). |
 | [`03-crash-recovery.ts`](examples/ts/03-crash-recovery.ts) | [`.mjs`](examples/03-crash-recovery.mjs) | A process dies mid-work; a new one resumes the same sandbox with `resume: true` and finishes the job. |
 | [`04-agent.ts`](examples/ts/04-agent.ts) | [`.mjs`](examples/04-agent.mjs) | Handing a workspace to an agent: `WORKSPACE_AGENT_GUIDE`, `describe()`, the guard refusing escape attempts, reviewing the agent's work before you merge. |
+| [`05-create-database.ts`](examples/ts/05-create-database.ts) | [`.mjs`](examples/05-create-database.mjs) | An app creates its own small databases on first start (create if missing, a bad schema leaving nothing behind) and then works on them through a workspace. |
 
 Build the package first, then run a script with plain `node`. No extra tool is needed, because Node strips the types itself:
 

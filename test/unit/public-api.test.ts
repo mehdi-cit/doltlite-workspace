@@ -7,10 +7,10 @@ import { toJsonValue } from "../../src/internal/json.js";
 import { VERIFIED_DRIVER_VERSION } from "../../src/internal/guard.js";
 import pkg from "../../package.json" with { type: "json" };
 
-/** The runtime exports of the package: spec section 5 plus WorkspaceOperationError and LibraryError. */
+/** The runtime exports of the package: spec section 5 plus WorkspaceOperationError, LibraryError and createDatabase (added later, DEVIATIONS 33). */
 const EXPECTED_EXPORTS = [
   "DoltLiteInstance", "LibraryError", "WORKSPACE_AGENT_GUIDE", "WORKSPACE_ALLOWED_DOLT_FUNCTIONS", "Workspace",
-  "WorkspaceOperationError", "doltliteAdapter", "toJsonValue"
+  "WorkspaceOperationError", "createDatabase", "doltliteAdapter", "toJsonValue"
 ];
 
 /** Public methods per class (spec section 5). */
@@ -63,9 +63,9 @@ describe("the public surface (spec section 5)", () => {
     expect(pkg.peerDependencies["@dolthub/doltlite"].startsWith(`>=${VERIFIED_DRIVER_VERSION}`)).toBe(true);
   });
 
-  it("the error codes are the fifteen of spec section 7", () => {
+  it("the error codes are the fifteen of spec section 7 plus FILE_EXISTS (DEVIATIONS 33)", () => {
     expect([...LIBRARY_ERROR_CODES].sort()).toEqual([
-      "FILE_NOT_FOUND", "INVALID_ARGUMENT", "INVALID_SANDBOX_NAME", "NOT_ALLOWED_IN_WORKSPACE", "NOT_A_DOLTLITE_DATABASE", "NO_SOURCE_BRANCH",
+      "FILE_EXISTS", "FILE_NOT_FOUND", "INVALID_ARGUMENT", "INVALID_SANDBOX_NAME", "NOT_ALLOWED_IN_WORKSPACE", "NOT_A_DOLTLITE_DATABASE", "NO_SOURCE_BRANCH",
       "SANDBOX_EXISTS", "SANDBOX_MISSING", "SOURCE_BRANCH_MISSING", "SOURCE_DIRTY", "TRANSACTION_CONTROL_NOT_ALLOWED", "UNMERGED_WORK",
       "UNSAVED_WORK", "UNSUPPORTED_DATABASE", "UNSUPPORTED_DRIVER"
     ].sort());

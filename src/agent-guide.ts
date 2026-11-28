@@ -13,9 +13,9 @@ instance with an id, for example "crm" or "billing". Everything you write goes t
 sandbox only. Nothing reaches the real data until the code that started you calls mergeBack,
 and mergeBack is all or nothing across every instance.
 - The sandbox is yours. The source is the real branch that the sandbox was copied from.
-- The developer's code attaches the databases and ends the workspace (attachInstance,
-  detachInstance, destroy). You do not call these. getInstance(id) returns the object of one
-  instance.
+- The developer's code creates the databases (createDatabase), attaches them and ends the
+  workspace (attachInstance, detachInstance, destroy). You do not call these. getInstance(id)
+  returns the object of one instance.
 - You only touch the tables you need. Tables you never write pass through every operation
   unchanged.
 
@@ -122,7 +122,8 @@ The codes:
   is one atomic unit.
 - NOT_ALLOWED_IN_WORKSPACE: the guard refused the function, table or action named in the
   message.
-- FILE_NOT_FOUND: the database file does not exist. The library never creates a database.
+- FILE_NOT_FOUND: the database file does not exist. Attaching never creates one; the developer's code uses createDatabase.
+- FILE_EXISTS: createDatabase refuses to overwrite a file that already exists.
 - UNSUPPORTED_DATABASE: in-memory databases and databases with dolt_nonlocal_tables rules
   are not supported.
 - UNSUPPORTED_DRIVER: the installed driver cannot support the guard.

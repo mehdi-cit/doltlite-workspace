@@ -2,6 +2,8 @@
 export { Workspace } from "./workspace.js";
 export { DoltLiteInstance } from "./instance.js";
 export type { DoltLiteInstanceOptions } from "./instance.js";
+export { createDatabase } from "./create-database.js";
+export type { CreateDatabaseOptions } from "./create-database.js";
 export { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 export type { IStatement, IDatabaseConnection, IDatabaseDriverAdapter } from "./adapter/types.js";
 export { WORKSPACE_ALLOWED_DOLT_FUNCTIONS } from "./internal/guard.js";

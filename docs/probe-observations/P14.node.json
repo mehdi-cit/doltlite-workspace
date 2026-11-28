@@ -1,7 +1,7 @@
 {
   "logMessagesOfFreshFilePlusSeed": [
     "seed",
-    "Initialize data repository (dc9ce37fbfdbb59ebc458590075ef951)"
+    "Initialize data repository (7638e5e35eb24b243ba91c5bdf8393fc)"
   ],
   "stockDoltCall": "dolt version-control features are not available on stock SQLite databases"
 }
