@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 6: previewSync and syncFromSource. Status: in progress (Phase 5 done).
+Phase 7: Multi-database scenarios. Status: in progress (Phase 6 done).
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")
@@ -10,12 +10,14 @@ Phase 6: previewSync and syncFromSource. Status: in progress (Phase 5 done).
 - [x] Phase 3: Query, execute, saveWork, status (286 tests; coverage stmts 97.3, branches 92.8, funcs 98.5, lines 98.4)
 - [x] Phase 4: Diff and log (303 tests; coverage stmts 97.0, branches 92.3, funcs 98.3, lines 98.1)
 - [x] Phase 5: Merge engine (366 tests; coverage stmts 97.1, branches 90.9, funcs 99.0, lines 98.4)
-- [ ] Phase 6: Sync
+- [x] Phase 6: Sync (384 tests on Node; coverage stmts 97.0, branches 91.0, funcs 99.0, lines 98.4). Bun: see docs/BUN_CRASH.md
 - [ ] Phase 7: Scenarios
 - [ ] Phase 8: Packaging and docs
 - [ ] Phase 9: Hints
 
 ## Handoff notes
+- **OPEN ISSUE (needs the owner):** `@dolthub/doltlite` 0.51.15 crashes Bun (segfault in `doltlite.node`) at random after many connection open/close cycles; reproduced with the raw driver, not with Node. `npm run test:bun` is `node test/run-bun.mjs` (one Bun process per file), which lowers but does not remove the odds. Details and repro: `docs/BUN_CRASH.md`, `docs/repro/bun-open-close-crash.cjs`. The Phase 7 DoD "scenarios pass three runs in a row on Bun" cannot be guaranteed while this exists.
+- Phase 6 built: `ops/sync.ts`, `Workspace.syncFromSource/previewSync`. The engine's `fastForwardedAbort` now uses the real operation name.
 - Phase 5 built: `ops/merge-engine.ts` (`runMerge`, direction `back`|`sync` already implemented and unit-tested with the fake driver), `ops/merge-back.ts` (`mergeBack`, `previewMerge`, `previewSettings`, `DEFAULT_ROW_LIMIT`), `ops/resolve.ts`, `internal/test-hooks.ts` (`TEST_HOOK`, hook points afterPrepare/beforeCommit/afterCommit). Workspace has `mergeBack`, `previewMerge`.
 - Phase 6 only has to add `ops/sync.ts` (thin: `runMerge` with `direction: "sync"`, operations `syncFromSource`/`previewSync`) plus the two Workspace methods and integration tests (roles reversed, force keeps sandbox, dirty source allowed, UNSAVED_WORK, skip when synced, only the sandbox changes, nonlocal refused, rerun after injected failure).
 - Engine facts: a conflict-raising merge is expected; the "error without conflicts" test uses the report BEFORE resolutions; WorkspaceOperationError/LibraryError from inside prepare pass through; sync holds the sandbox queue (`holdQueue`); `fastForwardedAbort` always names operation "mergeBack" (fix for sync operations in Phase 6 if it is ever reachable).

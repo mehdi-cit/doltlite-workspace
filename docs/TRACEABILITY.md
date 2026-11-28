@@ -1,6 +1,6 @@
 # Traceability
 
-Updated in each phase. Status after Phase 5: probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
+Updated in each phase. Status after Phase 6: probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
 
 ## Spec tests (1 to 37) -> tests
 
@@ -94,4 +94,10 @@ Updated in each phase. Status after Phase 5: probes, foundation tests, the integ
 | D27 (locks first, conflict error handled, HEAD check, COMMIT after dolt_commit, continue after a failed commit) | `merge-back.test.ts`, `merge-engine.test.ts` |
 | D30 (row-level rules) | `resolutions.test.ts` |
 
-Decisions with later phases: D16, D18 (sync), D40, D41.
+| Decision | Tests (Phase 6) |
+|---|---|
+| D18 (syncFromSource, previewSync: roles reversed, force keeps sandbox, only the sandbox changes, skip, UNSAVED_WORK, dirty source allowed) | `sync.test.ts`; side mapping in `merge-engine.test.ts` |
+| D29 (nonlocal rule introduced by the source is refused) | `sync.test.ts` [T32] |
+| D13 (re-run after an injected commit failure) | `sync.test.ts` [T13] |
+
+Decisions with later phases: D16 (hints), D22/T17 (smoke), D38 (guide), D40, D41 (scenarios).

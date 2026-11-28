@@ -12,8 +12,9 @@ import { hookOf } from "./internal/test-hooks.js";
 import { runExecute, runQuery } from "./ops/query.js";
 import { allStatus, listInstances } from "./ops/readonly.js";
 import { saveWork } from "./ops/save.js";
+import { previewSync, syncFromSource } from "./ops/sync.js";
 import { assertNothingUnmerged, deleteSandboxes } from "./ops/teardown.js";
-import type { DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, WorkspaceDescription, WorkspaceOptions } from "./types.js";
+import type { DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, SyncOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
 
 /**
  * A set of attached DoltLite files, each with a private sandbox branch of the same name (spec 3, 4).
@@ -114,6 +115,19 @@ export class Workspace {
   /** The same pre-checks and prepare phase as mergeBack, always rolled back. Takes write locks for its length (D34). */
   previewMerge(options?: PreviewOptions): Promise<MergePreview> {
     return previewMerge(this.allInstances(), options);
+  }
+
+  /**
+   * Pull each source branch's committed changes into its sandbox, all instances or none (D18). The sandbox is ours, the source is
+   * theirs, `force` keeps the sandbox's work. A dirty source is fine. Only the sandboxes change. Safe to repeat.
+   */
+  syncFromSource(options?: SyncOptions): Promise<InstanceOutcome[]> {
+    return syncFromSource(this.allInstances(), options, hookOf(this));
+  }
+
+  /** The same pre-checks and prepare phase as syncFromSource, always rolled back. */
+  previewSync(options?: PreviewOptions): Promise<MergePreview> {
+    return previewSync(this.allInstances(), options);
   }
 
   /** Commit every sandbox (D4, D28). One failure does not stop the others; safe to repeat. */

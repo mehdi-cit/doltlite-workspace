@@ -163,7 +163,7 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
       }
       if (mergeError !== undefined && !conn.isTransaction) throw mergeError; // transaction gone: a real failure
       const headAfter = mergeError === undefined && conn.isTransaction ? await conn.scalar("SELECT dolt_hashof('HEAD')") : headBefore;
-      if (headAfter !== headBefore) return await fastForwardedAbort(slots, slot);
+      if (headAfter !== headBefore) return await fastForwardedAbort(slots, slot, opts.operation);
       if (!back) await assertNoNonlocalRules(conn, slot);
       const base = { instanceId: slot.inst.id, sourceBranch: slot.source, sandboxBranch: slot.sandbox, sourceDirty: slot.sourceDirty };
       // an error that explains itself by conflicts, schema conflicts or violations is expected; any other error is a real failure
@@ -234,14 +234,14 @@ async function assertNoNonlocalRules(conn: Conn, slot: Slot): Promise<void> {
 }
 
 /** HEAD moved during prepare: the merge was applied durably (a fast-forward). Prepare no more, roll the rest back (D27 item 3). */
-async function fastForwardedAbort(slots: Slot[], moved: Slot): Promise<EngineResult> {
+async function fastForwardedAbort(slots: Slot[], moved: Slot, operation: string): Promise<EngineResult> {
   const outcomes: InstanceOutcome[] = slots.map((s) =>
     s === moved
       ? { instanceId: s.inst.id, status: "succeeded", detail: "fast-forwarded during prepare" }
       : { instanceId: s.inst.id, status: "failed", detail: "not merged: another instance fast-forwarded during prepare, so everything else was rolled back", error: { message: "rolled back", retryable: false } }
   );
   for (const s of slots) s.target?.rollback();
-  throw new WorkspaceOperationError("mergeBack", `Instance "${moved.inst.id}" fast-forwarded during prepare (its merge is already durable). The other instances were rolled back. Run the call again.`, outcomes);
+  throw new WorkspaceOperationError(operation, `Instance "${moved.inst.id}" fast-forwarded during prepare (its merge is already durable). The other instances were rolled back. Run the call again.`, outcomes);
 }
 
 function failureError(slots: Slot[], failed: Slot, error: unknown, operation: string): WorkspaceOperationError {
