@@ -8,10 +8,10 @@ import { fileURLToPath } from "node:url";
 import { DoltLiteInstance, Workspace, WorkspaceOperationError, doltliteAdapter } from "doltlite-workspace";
 import { compose, diff, merge, rowsInserted } from "doltlite-workspace/mapper";
 import type { SqlStatement } from "doltlite-workspace/mapper";
-import { ensureDatabases, type DatabaseFiles } from "./databases.ts";
+import { ensureDatabases, housekeeping, type DatabaseFiles } from "./databases.ts";
 import type { Customer } from "./domain.ts";
 import { accountsMapping, catalogMapping, importMapping } from "./mappings.ts";
-import { applyAndMerge, planStatements, validatePlan } from "./save.ts";
+import { applyInSandbox, mergeChecked, planStatements, validatePlan } from "./save.ts";
 import { PRICE_LIST_JSON, editAccounts, editCatalog, parsePriceList, type AccountsGraph, type CatalogGraph } from "./scenario.ts";
 import { readSources } from "./sources.ts";
 import { readState, verify, type Check, type Query } from "./verify.ts";
@@ -42,6 +42,12 @@ export async function run(options: RunOptions = {}): Promise<RunResult> {
     // 1. Startup: create each database when it is missing (a database that is there is never touched).
     const { files, created } = await ensureDatabases(folder);
     log(`databases: ${(Object.keys(files) as (keyof DatabaseFiles)[]).map((k) => `${k}=${created[k] ? "created" : "already there"}`).join(", ")}`);
+
+    // Housekeeping before anything is attached: sandboxes left by a crashed run are removed (unless they hold work), files compacted.
+    const kept = await housekeeping(files);
+    log(kept.removed.length + kept.kept.length === 0
+      ? "housekeeping: no leftover sandboxes"
+      : `housekeeping: removed ${kept.removed.length} leftover sandbox(es)${kept.kept.length > 0 ? `, kept ${kept.kept.length} that hold unmerged work (${kept.kept.join(", ")})` : ""}; compacted ${kept.compacted.join(", ") || "nothing"}`);
 
     // 2. One workspace, one sandbox branch per database.
     const ws = new Workspace({ defaultSourceBranch: "main", committer: { name: "Realistic Example", email: "example@example.invalid" } });
@@ -84,9 +90,10 @@ export async function run(options: RunOptions = {}): Promise<RunResult> {
       const statements = options.hooks?.editStatements?.(plan.statements) ?? plan.statements;
       log(`change set: ${plan.counts.inserts} inserts, ${plan.counts.updates} updates, ${plan.counts.deletes} deletes in ${change.tables.length} tables, ${statements.length} statements`);
 
-      // 7. Save: apply in the sandbox, save, preview, merge back. Anything that fails leaves the real branches untouched.
-      const report = await applyAndMerge(ws, statements, () => options.hooks?.beforeMerge?.(files));
-      log(`mergeBack: ${report.mergeOutcomes}`);
+      // 7. Save: the write-back step gets only the narrowed agent view (write, save, preview), never the Workspace.
+      const report = await applyInSandbox(ws.agentView(), statements, () => options.hooks?.beforeMerge?.(files));
+      //    Merge: only this code, which holds the Workspace, changes real branches. Anything that fails leaves them untouched.
+      log(`mergeBack: ${await mergeChecked(ws)}`);
       await ws.destroy();
 
       // 8. Verify with plain SQL on the real branches.

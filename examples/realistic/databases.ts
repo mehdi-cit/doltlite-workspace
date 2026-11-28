@@ -3,7 +3,7 @@
 //   catalog.db  categories, products, product_categories
 //   orders.db   orders, order_lines (customer_id points into crm.db, product_id into catalog.db)
 import path from "node:path";
-import { LibraryError, createDatabase } from "doltlite-workspace";
+import { LibraryError, compactDatabase, createDatabase, deleteSandboxes, listSandboxes } from "doltlite-workspace";
 
 export interface DatabaseFiles { crm: string; catalog: string; orders: string }
 
@@ -99,4 +99,28 @@ export async function ensureDatabases(folder: string): Promise<{ files: Database
     }
   }
   return { files, created };
+}
+
+export interface HousekeepingReport { removed: string[]; kept: string[]; compacted: string[] }
+
+/**
+ * Startup housekeeping, run before this app attaches anything. This app runs one workspace at a time and none is running yet, so
+ * every sandbox branch found now was left by a run that crashed or was killed. Leftovers without work are deleted; any that hold
+ * saved-but-unmerged commits or uncommitted changes are kept (deleteSandboxes skips them unless forced), for a person to look at.
+ * A file that lost leftovers is then compacted (dolt_gc), which works here because nothing else has it open.
+ * An app with several processes would first ask its own records which sandboxes are still in use.
+ */
+export async function housekeeping(files: DatabaseFiles): Promise<HousekeepingReport> {
+  const report: HousekeepingReport = { removed: [], kept: [], compacted: [] };
+  for (const [id, file] of Object.entries(files)) {
+    const leftovers = await listSandboxes(file);
+    if (leftovers.length === 0) continue;
+    const results = await deleteSandboxes(file, leftovers.map((s) => s.name));
+    for (const r of results) (r.status === "deleted" ? report.removed : report.kept).push(`${id}:${r.name}`);
+    if (results.some((r) => r.status === "deleted")) {
+      await compactDatabase(file);
+      report.compacted.push(id);
+    }
+  }
+  return report;
 }

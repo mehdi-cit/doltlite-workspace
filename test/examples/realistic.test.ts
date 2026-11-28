@@ -78,6 +78,22 @@ describe("examples/realistic: the example application", () => {
     expect(heads(files)).toEqual(before);
   });
 
+  it("startup housekeeping removes sandboxes a crashed run left behind, keeps any that hold unmerged work, and the run still succeeds", async () => {
+    const dir = makeTempDir("dlw-real-");
+    const files = await seedOnly(dir);
+    // a crashed run left two sandboxes on crm: one empty, one with saved work that was never merged
+    const db = openDb(files.crm, "main");
+    try { db.prepare("SELECT dolt_branch('ws-crashed-empty')").get(); db.prepare("SELECT dolt_branch('ws-crashed-work')").get(); } finally { db.close(); }
+    const w = openDb(files.crm, "ws-crashed-work");
+    try { w.exec("UPDATE customers SET tier = 'pro' WHERE id = 'cust-0003'"); w.prepare("SELECT dolt_commit('-Am', 'unmerged')").get(); } finally { w.close(); }
+    const lines: string[] = [];
+    const result = await run({ dataDir: dir, log: (l) => lines.push(l) });
+    expect(lines).toContain("housekeeping: removed 1 leftover sandbox(es), kept 1 that hold unmerged work (crm:ws-crashed-work); compacted crm");
+    expect(result.checks.filter((c) => !c.ok)).toEqual([]);
+    expect(branches(files.crm).map((b) => b.name)).toEqual(["main", "ws-crashed-work"]);
+    expect(branches(files.orders).map((b) => b.name)).toEqual(["main"]);
+  });
+
   it("is repeatable: two fresh folders give the same statements and the same counts", async () => {
     const a = await run({ log: quiet });
     const b = await run({ log: quiet });
@@ -190,6 +206,7 @@ describe("examples/realistic: run as a consumer would (built package, plain node
       expect(stderr).toBe("");
       expect(r.status).toBe(0);
       expect(r.stdout).toContain("databases: crm=created, catalog=created, orders=created");
+      expect(r.stdout).toContain("housekeeping: no leftover sandboxes");
       expect(r.stdout).toContain("change set: 14 inserts, 8 updates, 5 deletes in 7 tables, 27 statements");
       expect(r.stdout).toContain("all 16 integrity checks passed");
     }

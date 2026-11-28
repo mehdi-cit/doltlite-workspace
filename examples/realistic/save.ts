@@ -1,6 +1,6 @@
 // From a neutral change set to the databases: validate across databases, order, turn into SQL, apply in the workspace's sandbox,
 // save, preview, merge back. Until mergeBack nothing outside the sandbox branches changes, so any failure leaves the sources untouched.
-import type { MergeValidationView, Workspace } from "doltlite-workspace";
+import type { AgentWorkspace, MergeValidationView, Workspace } from "doltlite-workspace";
 import { countChanges, order, tableOf, toSql } from "doltlite-workspace/mapper";
 import type { ChangeSet, Mapping, Row, SqlStatement, TableChange, TableDependency } from "doltlite-workspace/mapper";
 import type { Sources } from "./sources.ts";
@@ -71,24 +71,29 @@ export function planStatements(change: ChangeSet, mappings: readonly Mapping[]):
   return { statements: toSql(order(change, mappings, CROSS_DATABASE_ORDER)), counts: countChanges(change) };
 }
 
-export interface SaveReport {
+export interface SandboxReport {
   /** Tables that changed in each database's sandbox, as the library reports them. */
   changedTables: Record<string, string[]>;
-  mergeOutcomes: string;
 }
 
 /**
- * Apply the statements in the sandbox, save, preview and merge back. `beforeMerge` is a seam for tests (a peer changing a source).
- * Any failure (a statement, a conflict) throws before mergeBack changes a source; the caller discards the sandbox.
+ * Apply the statements in the sandboxes, save and preview. This step gets only an AgentWorkspace (from `ws.agentView()`): it can
+ * write, save and look, but it cannot merge into a real branch, end the workspace or learn file paths. The same narrowing is how
+ * you would hand this step to an AI agent or a plugin. `beforePreview` is a seam for tests (a peer changing a source meanwhile).
  */
-export async function applyAndMerge(ws: Workspace, statements: readonly SqlStatement[], beforeMerge?: () => Promise<void> | void): Promise<SaveReport> {
-  for (const s of statements) await ws.executeInstance(s.db, s.sql, s.params);
-  await ws.saveWork("realistic example: orders, catalog and customers");
-  await beforeMerge?.();
-  const preview = await ws.previewMerge();
+export async function applyInSandbox(sandbox: AgentWorkspace, statements: readonly SqlStatement[], beforePreview?: () => Promise<void> | void): Promise<SandboxReport> {
+  for (const s of statements) await sandbox.executeInstance(s.db, s.sql, s.params);
+  await sandbox.saveWork("realistic example: orders, catalog and customers");
+  await beforePreview?.();
+  const preview = await sandbox.previewMerge();
   if (!preview.clean) throw new Error("the merge would conflict with changes on a source branch; nothing was merged");
   const changedTables: Record<string, string[]> = {};
-  for (const d of await ws.diff()) changedTables[d.instanceId] = d.tables.map((t) => t.name).sort();
-  const outcomes = await ws.mergeBack({ validate: crossDatabaseRules }); // re-checked under the locks, on the merged data
-  return { changedTables, mergeOutcomes: outcomes.map((o) => `${o.instanceId}=${o.status}`).join(", ") };
+  for (const d of await sandbox.diff()) changedTables[d.instanceId] = d.tables.map((t) => t.name).sort();
+  return { changedTables };
+}
+
+/** The one step that changes real branches. Only the code holding the Workspace can call it; the rules are re-checked under the locks. */
+export async function mergeChecked(ws: Workspace): Promise<string> {
+  const outcomes = await ws.mergeBack({ validate: crossDatabaseRules });
+  return outcomes.map((o) => `${o.instanceId}=${o.status}`).join(", ");
 }

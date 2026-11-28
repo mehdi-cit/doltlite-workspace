@@ -13,14 +13,15 @@ npm run typecheck:examples
 ## 1. The shape of the application
 
 ```
- startup        createDatabase (if missing)  ->  one Workspace, attach every database
+ startup        createDatabase (if missing)  ->  housekeeping (leftover sandboxes, compact)  ->  one Workspace, attach all
  read           queryInstance: any SELECT, including queries that show only part of a table
  model          rows -> your own objects (the mapper, or your own code)
  work           your logic edits the objects: create, update, delete, import
  convert        objects -> a neutral change set -> ordered, parameterized SQL
- write          executeInstance in the sandbox -> saveWork -> previewMerge -> mergeBack
+ write          through ws.agentView(): executeInstance in the sandbox -> saveWork -> previewMerge
+ merge          only the code holding the Workspace: mergeBack({ validate })
  verify         read the real branches again and check what changed
- always         destroy() in a finally; destroy({ discard: true }) if anything failed
+ always         destroy() at the end; destroy({ discard: true }) if anything failed, unless the merge was partial
 ```
 
 The point of the library is the **write** step. Everything you do in the sandbox is private: the real branches (`main`) of all databases change **together at `mergeBack`, or not at all**. Until then a crash, a failing statement or a conflicting peer leaves the real data as it was.
@@ -30,12 +31,12 @@ Files of the example:
 | File | Role |
 |---|---|
 | `main.ts` | The flow above, in order. `run(options)` is also what the tests call. |
-| `databases.ts` | Schemas, seed data, "create if missing". |
+| `databases.ts` | Schemas, seed data, "create if missing", startup housekeeping. |
 | `sources.ts` | The queries, including the two subset queries. |
 | `domain.ts` | The application's own classes. They know nothing about databases. |
 | `mappings.ts` | How rows and objects map to each other, both ways. |
 | `scenario.ts` | The application's logic: plain TypeScript on plain objects. |
-| `save.ts` | Cross-database validation, ordering, SQL, apply, save, preview, merge. |
+| `save.ts` | Cross-database validation, ordering, SQL; applying in the sandbox through an agent view; the checked merge. |
 | `verify.ts` | The integrity proof, with plain SQL and no mapper. |
 
 ## 2. Startup: create the databases if they are missing
@@ -54,6 +55,25 @@ try {
 
 The folder must already exist; the library never creates folders. For real schema changes later, write your own migration and run it as a normal change through a workspace (so it is saved and merged like data).
 
+### Housekeeping before anything is attached
+
+A run that crashes or is killed leaves its sandbox branches in the files, and a file never shrinks by itself. So at startup, before attaching, the example cleans up (`housekeeping` in `databases.ts`):
+
+```ts
+for (const [id, file] of Object.entries(files)) {
+  const leftovers = await listSandboxes(file);                                // { name, dirty, unmergedCommits, ... } per ws-… branch
+  if (leftovers.length === 0) continue;
+  const results = await deleteSandboxes(file, leftovers.map((s) => s.name));  // keeps any that hold unmerged or uncommitted work
+  if (results.some((r) => r.status === "deleted")) await compactDatabase(file); // dolt_gc: needs the file to itself
+}
+```
+
+It prints `housekeeping: no leftover sandboxes`, or for example `housekeeping: removed 1 leftover sandbox(es), kept 1 that hold unmerged work (crm:ws-crashed-work); compacted crm`.
+
+- **Why it is safe here:** this app runs one workspace at a time, and none is running yet, so every sandbox found now is a leftover. An app with several processes must first ask its own records which sandboxes are still in use; deleting a live sandbox makes that workspace's next write fail.
+- **Work is never thrown away silently:** `deleteSandboxes` skips sandboxes with unmerged commits or uncommitted changes unless you pass `force: true`, and it only accepts names with the sandbox prefix (`ws-`), so your own branches are never touched. The kept ones are named in the log for a person to look at (or resume, if you stored the sandbox name: see GUIDE.md, crash-safe jobs).
+- **Compaction needs the file to itself:** `compactDatabase` fails (changing nothing) while any other connection has the file open. Startup, before attaching, is the right moment.
+
 ## 3. One workspace for the whole task
 
 ```ts
@@ -65,7 +85,11 @@ Every attached database gets the same private sandbox branch. Think of one `Work
 
 ```ts
 try { /* ... the work ... */ await ws.destroy(); }
-catch (error) { await ws.destroy({ discard: true }).catch(() => undefined); throw error; }
+catch (error) {
+  if (error instanceof WorkspaceOperationError && error.partial) throw error; // half-merged: keep the sandboxes, run mergeBack again
+  await ws.destroy({ discard: true }).catch(() => undefined);                  // nothing merged: drop the sandboxes
+  throw error;
+}
 ```
 
 ## 4. Read: queries, including subsets
@@ -160,26 +184,41 @@ const statements = toSql(order(change, [accountsMapping, catalogMapping, importM
 
 `order` puts inserts of parents first and deletes of children first; `CROSS_DATABASE_ORDER` adds the dependencies between databases (customers before orders, products before lines). Every value in the result is a bound parameter; no SQL text is ever built from data.
 
-## 8. Write: sandbox, save, preview, merge back
+## 8. Write in the sandbox through an agent view, merge from the code that owns the workspace
+
+The step that applies the statements does not get the `Workspace`. It gets `ws.agentView()`, a narrowed object that can write, save and look (query, execute, status, diff, log, describe, saveWork, the previews, syncFromSource) but has **no `mergeBack`, `destroy`, attach or instance access, and never shows file paths** (`applyInSandbox` in `save.ts`):
 
 ```ts
-for (const s of statements) await ws.executeInstance(s.db, s.sql, s.params); // in the sandboxes only
-await ws.saveWork("a message");              // commit every sandbox
-const preview = await ws.previewMerge();      // would it merge cleanly? nothing changes
-if (!preview.clean) throw new Error("conflict");
-const outcomes = await ws.mergeBack({ validate: crossDatabaseRules }); // all databases, or none; rules re-checked on the merged data
+export async function applyInSandbox(sandbox: AgentWorkspace, statements: readonly SqlStatement[]): Promise<SandboxReport> {
+  for (const s of statements) await sandbox.executeInstance(s.db, s.sql, s.params); // in the sandboxes only
+  await sandbox.saveWork("realistic example: orders, catalog and customers");         // commit every sandbox
+  const preview = await sandbox.previewMerge();                                        // would it merge cleanly? nothing changes
+  if (!preview.clean) throw new Error("the merge would conflict ...");
+  // ...collects the changed tables from sandbox.diff()
+}
 ```
+
+Only `main.ts`, which created and holds the `Workspace`, changes real branches:
+
+```ts
+const report = await applyInSandbox(ws.agentView(), statements);
+log(`mergeBack: ${await mergeChecked(ws)}`);   // ws.mergeBack({ validate: crossDatabaseRules }): all databases or none
+```
+
+Here the narrowed step is the app's own code, which shows the least-privilege shape: whoever writes cannot publish. Swap `applyInSandbox` for an AI agent, a plugin or a script you do not fully trust, hand it the same `AgentWorkspace`, and nothing else changes: the guard keeps its SQL inside the sandbox, the view keeps it away from merging and file paths, and your code reviews (`diff`, `previewMerge`) and decides. Give such an agent `WORKSPACE_AGENT_GUIDE` (it explains the view) and its own `committer`.
+
+`mergeBack({ validate })` then re-checks the rules between databases (`crossDatabaseRules` in `save.ts`) on the data as it will be after the merge, with every file locked: a peer who changed a source meanwhile cannot slip a broken reference in between the check and the commit.
 
 What can go wrong, and what happens (each is a test in `test/examples/realistic.test.ts`):
 
 | Situation | Result |
 |---|---|
-| A statement fails | Thrown before `saveWork`; `destroy({ discard: true })` drops the sandboxes; no source moved. |
+| A statement fails | Thrown inside `applyInSandbox`, before `saveWork`; `destroy({ discard: true })` drops the sandboxes; no source moved. |
 | A peer (another process, a teammate) changed the same row on `main` meanwhile | `previewMerge` is not clean; nothing is merged in any database. See `examples/ts/02-conflict.ts` for row-level resolutions. |
 | Your own sources of change contradict each other (import vs graph B) | `merge` throws before any SQL runs. |
 | A peer deleted a customer an order points to (no row conflict anywhere) | The `validate` hook (`crossDatabaseRules` in `save.ts`) sees the merged data with every file locked and refuses; nothing is merged. |
 | `mergeBack` committed some databases and failed on others | The error has `partial: true`; `main.ts` then keeps the sandboxes (discarding would lose the rest) so `mergeBack` can be run again. |
-| The process crashes mid-work | The sandboxes survive on disk; a new process resumes them (`examples/ts/03-crash-recovery.ts`). |
+| The process crashes mid-work | The sandboxes survive on disk. The next start's housekeeping removes the empty ones and keeps (and names) any holding work; a job that stored its sandbox name can resume instead (`examples/ts/03-crash-recovery.ts`). |
 | Hostile or malformed input | Refused at the boundary (`parsePriceList`, mapping `validate`), and values are parameters anyway. |
 
 ## 9. Verify
@@ -195,8 +234,10 @@ A production app would not repeat this on every run, but the same pattern, a sma
 
 ## 10. Checklist for your own application
 
-- **Folder and files:** the data folder must exist; the library creates database files, never folders. A database file has a hidden lock sidecar (`.<name>-lock`) next to it while open. Back up the files with no workspace running.
-- **One unit of work, one workspace**, always ended in `finally`. Do not share a workspace between unrelated tasks.
+- **Folder and files:** the data folder must exist; the library creates database files, never folders. A database file has a hidden lock sidecar (`.<name>.db-lock`) next to it while open. Back up the files with no workspace running.
+- **One unit of work, one workspace**, always ended; never discard after a partial merge (`error.partial`). Do not share a workspace between unrelated tasks.
+- **Least privilege:** hand code that only needs to write (an agent, a plugin, a helper) `ws.agentView()`, and keep `mergeBack` and `destroy` in the code that owns the workspace.
+- **Housekeeping:** at startup (or in a maintenance window) remove leftover sandboxes with `listSandboxes` / `deleteSandboxes` and reclaim space with `compactDatabase`, while nothing else has the files open.
 - **Parameters, always.** Pass values as `params`; never build SQL from data. The guard refuses commits, branch switches and similar escapes inside a workspace.
 - **Validate at the boundary:** external input (JSON, user input, an agent's output) is checked before it becomes objects; use allowlists.
 - **Keys:** decide who creates new ids (the app, `newKey`, a database default) and tell the mapper about ids it cannot see (`known`).
@@ -212,7 +253,7 @@ A production app would not repeat this on every run, but the same pattern, a sma
 | The smallest end-to-end flow | `examples/ts/01-quick-tour.ts` |
 | Resolve a conflict with a peer | `examples/ts/02-conflict.ts` |
 | Survive a crash | `examples/ts/03-crash-recovery.ts` |
-| Hand a workspace to an AI agent safely | `examples/ts/04-agent.ts` |
+| Hand a workspace to an AI agent safely | `ws.agentView()` (section 8 here) and `examples/ts/04-agent.ts` |
 | Create databases on first start | `examples/ts/05-create-database.ts` |
 | Every mapper option | [`src/mapper/README.md`](../../src/mapper/README.md) |
-| Every library call, error code and rule | the root [`README.md`](../../README.md) |
+| Every library call, error code and rule | [`GUIDE.md`](../../GUIDE.md) (self-contained) or the root [`README.md`](../../README.md) |
