@@ -1,22 +1,25 @@
 import type { ConflictReport, InstanceOutcome } from "./types.js";
 
-/** Codes of the typed errors the library raises itself (spec section 7). */
-export type LibraryErrorCode =
-  | "NO_SOURCE_BRANCH"
-  | "SOURCE_BRANCH_MISSING"
-  | "SANDBOX_EXISTS"
-  | "SANDBOX_MISSING"
-  | "INVALID_SANDBOX_NAME"
-  | "UNSAVED_WORK"
-  | "SOURCE_DIRTY"
-  | "UNMERGED_WORK"
-  | "TRANSACTION_CONTROL_NOT_ALLOWED"
-  | "NOT_ALLOWED_IN_WORKSPACE"
-  | "FILE_NOT_FOUND"
-  | "UNSUPPORTED_DATABASE"
-  | "UNSUPPORTED_DRIVER"
-  | "NOT_A_DOLTLITE_DATABASE"
-  | "INVALID_ARGUMENT";
+/** The codes of the typed errors the library raises itself (spec section 7). */
+export const LIBRARY_ERROR_CODES = [
+  "NO_SOURCE_BRANCH",
+  "SOURCE_BRANCH_MISSING",
+  "SANDBOX_EXISTS",
+  "SANDBOX_MISSING",
+  "INVALID_SANDBOX_NAME",
+  "UNSAVED_WORK",
+  "SOURCE_DIRTY",
+  "UNMERGED_WORK",
+  "TRANSACTION_CONTROL_NOT_ALLOWED",
+  "NOT_ALLOWED_IN_WORKSPACE",
+  "FILE_NOT_FOUND",
+  "UNSUPPORTED_DATABASE",
+  "UNSUPPORTED_DRIVER",
+  "NOT_A_DOLTLITE_DATABASE",
+  "INVALID_ARGUMENT"
+] as const;
+
+export type LibraryErrorCode = (typeof LIBRARY_ERROR_CODES)[number];
 
 /** A plain typed error with a `code`. Not presented as a DoltLite error and never retryable by itself. */
 export class LibraryError extends Error {

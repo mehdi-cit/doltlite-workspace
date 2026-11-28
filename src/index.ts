@@ -1,0 +1,33 @@
+// The public surface of doltlite-workspace (spec section 5). The hints module is the separate entry point "doltlite-workspace/hints".
+export { Workspace } from "./workspace.js";
+export { DoltLiteInstance } from "./instance.js";
+export type { DoltLiteInstanceOptions } from "./instance.js";
+export { doltliteAdapter } from "./adapter/doltlite-adapter.js";
+export type { IStatement, IDatabaseConnection, IDatabaseDriverAdapter } from "./adapter/types.js";
+export { WORKSPACE_ALLOWED_DOLT_FUNCTIONS } from "./internal/guard.js";
+export { WORKSPACE_AGENT_GUIDE } from "./agent-guide.js";
+export { toJsonValue } from "./internal/json.js";
+export { LibraryError, WorkspaceOperationError } from "./errors.js";
+export type { LibraryErrorCode } from "./errors.js";
+export type {
+  WorkspaceOptions,
+  InstanceConfig,
+  InstanceAttachOptions,
+  Side,
+  RowChoice,
+  ResolutionPlan,
+  MergeBackOptions,
+  SyncOptions,
+  ConflictReport,
+  MergePreview,
+  InstanceOutcome,
+  ExecuteResult,
+  WorkspaceDescription,
+  InstanceInfo,
+  StatusRow,
+  InstanceStatus,
+  DiffOptions,
+  InstanceDiff,
+  LogOptions,
+  InstanceLog
+} from "./types.js";

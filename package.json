@@ -7,11 +7,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./hints": {
       "types": "./dist/hints/index.d.ts",
-      "import": "./dist/hints/index.js"
+      "import": "./dist/hints/index.js",
+      "default": "./dist/hints/index.js"
     }
   },
   "typesVersions": {

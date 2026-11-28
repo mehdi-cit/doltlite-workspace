@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 8: Packaging, documentation and agent guide. Status: in progress (Phase 7 done).
+Phase 9: Hints module (`./hints`). Status: in progress (Phase 8 done).
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")
@@ -12,10 +12,12 @@ Phase 8: Packaging, documentation and agent guide. Status: in progress (Phase 7 
 - [x] Phase 5: Merge engine (366 tests; coverage stmts 97.1, branches 90.9, funcs 99.0, lines 98.4)
 - [x] Phase 6: Sync (384 tests on Node; coverage stmts 97.0, branches 91.0, funcs 99.0, lines 98.4). Bun: see docs/BUN_CRASH.md
 - [x] Phase 7: Scenarios (400 tests on Node; S01 to S12 pass three runs in a row on Node and, per file, on Bun)
-- [ ] Phase 8: Packaging and docs
+- [x] Phase 8: Packaging and docs (413 tests; coverage stmts 97.0, branches 91.0, funcs 99.0, lines 98.4; smoke 4/4)
 - [ ] Phase 9: Hints
 
 ## Handoff notes
+- Phase 8 built: `src/index.ts` (exact surface), `src/agent-guide.ts` (135 lines), `LIBRARY_ERROR_CODES` in `errors.ts`, `README.md`, `test/smoke/run-smoke.mjs`, `test/unit/public-api.test.ts`. `package.json` exports have a `default` condition (DEVIATIONS 26). The `./hints` export points at `dist/hints/index.js`, which Phase 9 must create; the smoke test does not check it yet (add an `import "doltlite-workspace/hints"` check in Phase 9).
+- Phase 9 to do: `src/hints/{index,poll,overlap}.ts` per spec section 8 and README's Hints section; tests for T15, T21 (read-only connection on `<file>@<other>`), in-process notifications (`notify` in registry already called on saved/merged/attached/detached), `watch({intervalMs})` with a peer process, prefix compared with `substr`, JSON-serializable hints, D41 noise. Hints must never block anything.
 - Phase 7 built: `test/support/world.ts` (the three fixture databases, `attachWorld`, `ignoredSnapshot`, `worldState`, peer helpers), `test/support/app-queries.ts`, `test/scenarios/s01-s02, s03-s05, s06-s08, s09-s12`. Event-loop timing assertions are deliberately loose (a blocked loop would show a gap of the whole timeout).
 - Phase 8 still to do: `src/index.ts` (exact public surface of spec 5 plus WorkspaceOperationError, LibraryError, the error-code union), `src/agent-guide.ts` (`WORKSPACE_AGENT_GUIDE`, imports `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`, ~120-200 lines, no DoltLite SQL), unit tests (export names; guide mentions every method and error code and vice versa), `README.md` covering spec section 11, `npm run build`, `test/smoke/run-smoke.mjs` (npm pack, install into CommonJS and ESM consumer projects, attach a fixture and call status()).
 - `WORKSPACE_ALLOWED_DOLT_FUNCTIONS` is exported from `src/internal/guard.ts`. `toJsonValue` is in `src/internal/json.ts`. `DoltLiteInstance` options/`Committer` types are in `src/instance.ts`.

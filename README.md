@@ -1,0 +1,207 @@
+# doltlite-workspace
+
+Work on several local [DoltLite](https://github.com/dolthub/doltlite) database files at once, each in a private **sandbox branch**, and merge every sandbox back **all or nothing**.
+
+DoltLite is SQLite with Dolt-style version control (branches, commits, merges) exposed as SQL functions. This library is a thin, ESM-only TypeScript layer on top of the `@dolthub/doltlite` driver. You import it into your own Node.js or Bun application. It is a pure code API: it never calls an LLM or any other third-party service. Code you write, or an agent you control, edits the sandboxes and calls group operations across all attached databases: `saveWork`, `syncFromSource`, `mergeBack`, previews, status, diff and log.
+
+- A **workspace** has one sandbox branch name, used on every attached file.
+- An **instance** is one attached database file under an id you choose.
+- The **source branch** is the branch a sandbox was copied from (usually `main`) and merges back into.
+- An **execution guard** keeps code that runs caller-supplied SQL inside its sandbox, so an agent that only holds the `Workspace` cannot reach version control directly.
+
+## Install
+
+```sh
+npm install doltlite-workspace @dolthub/doltlite
+```
+
+`@dolthub/doltlite` is a peer dependency (tested with `0.51.15`). Requirements: Node `>=22.12.0` or Bun `>=1.4.5`. Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
+
+> **Bun note.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`) in processes that open many connections. It is reproducible with the driver alone and does not happen on Node. See [docs/BUN_CRASH.md](docs/BUN_CRASH.md) before choosing Bun for a long-running process.
+
+## Quick start
+
+```ts
+import { Workspace } from "doltlite-workspace";
+
+const ws = new Workspace({ committer: { name: "Order Importer", email: "importer@example.invalid" } });
+
+// Attach two existing DoltLite files. Each gets the same private sandbox branch, copied from "main".
+await ws.attachInstance("catalog", "./data/catalog.db", { sourceBranch: "main" });
+await ws.attachInstance("billing", "./data/billing.db", { sourceBranch: "main" });
+
+// Edit. One executeInstance call is one atomic unit. Use ? placeholders and pass values as params.
+await ws.executeInstance("catalog", "UPDATE products SET price_cents = price_cents + 100 WHERE id = ?", [7]);
+await ws.executeInstance("billing", "INSERT INTO invoices (customer_id, total_cents, status) VALUES (?, ?, 'draft')", ["cust-0001", 4200]);
+
+console.log(await ws.status());                 // what changed, per instance
+await ws.saveWork("price change and invoice");  // commit every sandbox
+
+const preview = await ws.previewMerge();        // nothing is changed
+if (preview.clean) {
+  await ws.mergeBack();                         // all instances or none
+  await ws.destroy();                           // delete the sandbox branches
+}
+```
+
+Everything the library builds itself (outcomes, reports, status, diffs, logs) is plain JSON. Rows returned by `queryInstance` and `executeInstance` keep native JavaScript values (see [Values](#values-and-json)).
+
+## API at a glance
+
+| Method | What it does |
+|---|---|
+| `attachInstance(id, path, options?)` | Attach a file: resolve the source branch, create (or `resume`) the sandbox. |
+| `detachInstance(id, { discard? })`, `destroy({ discard? })` | Delete sandbox branches and close connections. Refuse with `UNMERGED_WORK` unless `discard: true`. |
+| `getInstance(id)` | The `DoltLiteInstance` of one attached file. |
+| `queryInstance(id, sql, params?)` | Read-only, exactly one statement. |
+| `executeInstance(id, sql, params?)` | Write; one call is one atomic unit. Returns `{ changes, lastInsertRowid, rows? }`. |
+| `describe()`, `listInstances()`, `status()` | Live facts: branches, uncommitted changes, unmerged commits, behind-source count, dirty source. |
+| `diff(options?)`, `log(options?)` | What each sandbox changed relative to its source; the sandbox's own commits. |
+| `saveWork(message)` | Commit every sandbox (best effort, safe to repeat). |
+| `previewSync()` / `syncFromSource(options?)` | Pull the source's committed changes into the sandboxes, all or nothing. |
+| `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch, all or nothing. |
+| `new DoltLiteInstance(path, adapter, options?)` | Standalone, unguarded use of one file for the host's own tooling. |
+
+`WORKSPACE_AGENT_GUIDE` (a string) and `describe()` are what you hand to an agent. `toJsonValue(value)` applies the library's JSON encoding to rows. `WORKSPACE_ALLOWED_DOLT_FUNCTIONS` is the guard's allowlist.
+
+## Branches and naming
+
+- **Source branch** is resolved in strict order: `attachInstance(…, { sourceBranch })`, then `{ config: { defaultSourceBranch } }`, then `new Workspace({ defaultSourceBranch })`. If none gives a name, `NO_SOURCE_BRANCH`. A branch that does not exist is `SOURCE_BRANCH_MISSING`.
+- **Sandbox naming.** Every sandbox name starts with a prefix (`ws-` by default, `sandboxPrefix`). Generated names look like `ws-k3f9a2xq`. A custom `sandboxBranchName` is used verbatim but must start with the prefix, otherwise `INVALID_SANDBOX_NAME`. The prefix is the only signal, stored nowhere, by which other tools (the hints module, cleanup scripts) recognize a workspace's branch, and it lets them compare with `substr` instead of guessing. All instances of a workspace share one sandbox name. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
+- **File paths** are plain file system paths. `file:` URIs are refused (`INVALID_ARGUMENT`), `:memory:` and temp databases are `UNSUPPORTED_DATABASE`, a missing file is `FILE_NOT_FOUND` (nothing is ever created), and a stock SQLite file is `NOT_A_DOLTLITE_DATABASE`. Paths and branch names may contain `@`; the library keeps them as separate fields.
+
+## Transactions: what one call means
+
+- **One `executeInstance` call is one atomic unit.** A single statement runs with its `params`. Several statements in one string run without parameters inside one transaction; if any statement fails, the whole string is rolled back.
+- **There is no `BEGIN` / `COMMIT` across calls.** Other operations can run between two calls, so transaction statements are refused with `TRANSACTION_CONTROL_NOT_ALLOWED`. (`CREATE TRIGGER … BEGIN … END` is fine: the guard looks at what a statement does, not at its words.)
+- **Parameters only for a single statement.** A multi-statement string takes none.
+- **Version-control functions end the transaction.** In DoltLite, `dolt_commit` and any completed merge commit the enclosing SQL transaction and begin a new one, and branch, tag and reset operations are not undone by `ROLLBACK`. That is why a workspace refuses them in SQL and offers `saveWork`, `syncFromSource` and `mergeBack` instead. A standalone `DoltLiteInstance` has no such restriction.
+- **No atomicity across instances.** DoltLite cannot write two files in one transaction.
+- **Writes change the working set, not history.** They become history when `saveWork` commits them.
+- `queryInstance` accepts exactly one statement and runs with `PRAGMA query_only` on for the call (off again afterwards, also after an error).
+
+## The merge workflow
+
+1. `saveWork(message)` commits every sandbox (`-A`, skipping an empty one). Tables matched by the database's ignore table are never committed.
+2. Optionally `previewSync()` then `syncFromSource()` to bring other people's committed work into the sandbox first. The sandbox must be saved (`UNSAVED_WORK`). A dirty source branch is fine for a sync, because only its committed tip is read.
+3. `previewMerge()` then `mergeBack()`. `mergeBack` locks every file (in sorted path order), checks every instance, prepares each merge in an open `BEGIN IMMEDIATE` transaction, and only if every instance is clean commits them one after the other. A conflict, a schema conflict or a constraint violation on any instance rolls back all of them and throws `WorkspaceOperationError` with one `ConflictReport` per instance. Nothing is committed anywhere. Sandbox branches are never deleted by `mergeBack`.
+4. `destroy()` when done.
+
+**Refusals.** `mergeBack` (and `previewMerge`) refuse with `UNSAVED_WORK` when a sandbox has uncommitted changes, and with `SOURCE_DIRTY` when a source branch has uncommitted changes made by someone else, naming the instances. The reason: a branch's uncommitted work is shared by every connection on it, so the merge commit would silently include somebody's unfinished edits. They must commit or discard them first. The check runs under the file locks and is repeated inside each transaction.
+
+**Conflict resolution.** Pass a `resolutions` plan. `"sandbox"` is your work and `"source"` is the real branch (the library maps these to DoltLite's ours/theirs, which differ between merge and sync):
+
+```ts
+await ws.mergeBack({
+  resolutions: {
+    catalog: {
+      default: "source",                                        // for any other conflicting table
+      tables: {
+        categories: "sandbox",                                  // a whole table
+        products: { rows: [{ pk: { id: 7 }, take: "sandbox" }] } // single rows by primary key columns
+      }
+    }
+  }
+});
+```
+
+Rows not named follow their table's choice, then the instance `default`, then `force`. A row choice whose primary key matches no conflict row is `INVALID_ARGUMENT`; tables without a primary key can only be resolved as a whole. Row-level resolution writes the real table, so **the table's triggers fire**.
+
+**`force` and `discard`.**
+- `force: true` makes the sandbox win on conflicting tables and rows **only**. Non-conflicting changes made on the source since the sandbox was created are kept. It cannot fix schema conflicts, a changed primary key, or constraint violations (the library never forces a commit past violations). Explicit resolutions win over `force`. `syncFromSource({ force: true })` also keeps the sandbox's work.
+- `discard: true` on `detachInstance` / `destroy` skips the unmerged-work guard and deletes the sandbox with `-D`, which also deletes a branch another session has checked out.
+
+## Crash recovery
+
+Sandbox branches survive a crash, and `mergeBack` and `syncFromSource` are idempotent (an instance that already contains the other branch is skipped). Recover like this:
+
+1. Create a new workspace with the **same sandbox name** and attach each instance with `resume: true` and the **same source-branch values** as before. Uncommitted work on the sandbox is still there.
+2. Call `mergeBack()` (or `syncFromSource()`) again. It skips what is done and finishes the rest.
+3. An instance that throws `SANDBOX_MISSING` (the sandbox does not exist there: a crash part-way through attach or destroy, or a wrong name) is attached again **without** `resume` if a fresh sandbox is right. Nothing was created by the failed attempt.
+
+The library stores nothing about your workspace. **Persist your own workspace configuration** (instance ids, file paths, source branches, the sandbox name) if you want crash recovery. Passing different source branches on resume can merge a sandbox into the wrong branch.
+
+## Atomicity limits
+
+`saveWork`, the commit phase of `mergeBack`, `syncFromSource` and `destroy` are not atomic across files: DoltLite has no cross-file transaction. If one instance fails, the others have already finished, and the call throws `WorkspaceOperationError` with one outcome per instance (`succeeded`, `failed`, `skipped`; a failed outcome keeps the raw DoltLite error as `cause`). All of them are safe to run again. The prepare phase of `mergeBack` is all or nothing; only the final commit step can be partial, and a re-run finishes it.
+
+## Errors
+
+Single-instance calls rethrow the **native DoltLite error unchanged** with two properties added: `instanceId` and `retryable`. Multi-instance calls throw one `WorkspaceOperationError` (`operation`, `outcomes`, and `reports` for merges). Messages from DoltLite are never rewritten.
+
+**What `retryable` means.** The database was busy (`SQLITE_BUSY`, `SQLITE_BUSY_SNAPSHOT`, or the "branch HEAD changed" message). The library has already rolled the transaction back, and it has already retried at safe points for `busyTimeoutMs` (default 5000 ms, with a short native wait so the event loop is never blocked for long). So a retryable error means: **start the whole call again**, never a single statement.
+
+Library errors have a `code`:
+
+| Code | Meaning |
+|---|---|
+| `NO_SOURCE_BRANCH` / `SOURCE_BRANCH_MISSING` | No source branch resolved / it does not exist. |
+| `SANDBOX_EXISTS` / `SANDBOX_MISSING` | The sandbox already exists (use `resume`) / `resume` was requested but it does not exist. |
+| `INVALID_SANDBOX_NAME` | A custom name does not start with the prefix. |
+| `UNSAVED_WORK` / `SOURCE_DIRTY` | Uncommitted sandbox changes / uncommitted changes on a source branch. |
+| `UNMERGED_WORK` | `detachInstance` / `destroy` would delete work that is not merged (commits, uncommitted changes, or content in ignored tables). |
+| `TRANSACTION_CONTROL_NOT_ALLOWED` / `NOT_ALLOWED_IN_WORKSPACE` | The guard refused transaction control / any other refused function, table or action (named in the message). |
+| `FILE_NOT_FOUND`, `NOT_A_DOLTLITE_DATABASE`, `UNSUPPORTED_DATABASE` | Bad file (see Branches and naming). |
+| `UNSUPPORTED_DRIVER` | The installed driver cannot support the guard. |
+| `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, …). |
+
+## The execution guard
+
+Every call that runs caller-supplied SQL on a workspace (`queryInstance`, `executeInstance`, `getInstance(id).query/execute`) is checked first. It refuses with `NOT_ALLOWED_IN_WORKSPACE`:
+
+- every `dolt_*` function except the read-only allowlist `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`: `dolt_hashof`, `dolt_hashof_table`, `dolt_hashof_index`, `dolt_hashof_db`, `dolt_hashof_catalog`, `dolt_merge_base`, `dolt_version`. Functions DoltLite adds later are refused until added. Reading system tables and table-valued functions (log, status, diff) is allowed;
+- writes to `dolt_nonlocal_tables` and to the per-table `dolt_workspace_<t>`, `dolt_conflicts_<t>` and `dolt_constraint_violations_<t>` tables (`dolt_docs`, `dolt_ignore`, `dolt_tests` stay writable like ordinary tables);
+- `ATTACH` and `DETACH`, and assigning the pragmas `query_only`, `busy_timeout`, `trusted_schema` and `writable_schema` (reading any pragma is allowed).
+
+Transaction control is refused with `TRANSACTION_CONTROL_NOT_ALLOWED`. After every `execute` the library checks that the connection is still on the sandbox branch. A **standalone `DoltLiteInstance` has no guard**: it is the host's own unrestricted tool (cherry-pick, revert and `dolt_gc` are available there).
+
+How it works (this driver has no `setAuthorizer`): the library prepares `EXPLAIN <statement>` and decides from SQLite's own compiled bytecode (function calls, transaction control, `ATTACH`), checks pragma assignments lexically before anything is prepared (they take effect at prepare time), and re-asserts its pragmas, the active branch and the absence of nonlocal rules after every call. See [docs/GUARD_DESIGN.md](docs/GUARD_DESIGN.md). Known limit: `VACUUM INTO '<path>'` can write another file; it is not covered.
+
+`WORKSPACE_AGENT_GUIDE` is a static guide to the library itself (never DoltLite SQL) for the agents you control, reviewed whenever the public API or the allowlist changes; a unit test checks that every method and error code it names exists and that every public one is named. The library never reads or returns a database's own `AGENT.md`.
+
+## Values and JSON
+
+- **Native results** (`queryInstance`, `executeInstance` rows): `number`, `string`, `null`, `Uint8Array` for BLOBs, and `bigint` only for integers outside the safe range. `lastInsertRowid` is a number, or a decimal string when out of range.
+- **Everything the library builds itself** (outcomes, reports, status, diffs, logs, hints) is JSON-serializable: a `bigint` becomes a decimal string and a BLOB becomes `{ "$base64": "…" }`. `toJsonValue(value)` applies the same encoding to rows you want to serialize.
+
+## Parts of a database you do not use
+
+An app may use only part of a database. Nothing special is needed: attach it, query what you need. Tables you never write pass through `saveWork`, `syncFromSource`, `mergeBack` and `destroy` unchanged, also when another writer changes them on the source branch. `diff` and `status` list only changed tables.
+
+## Ignored and nonlocal tables
+
+- Tables matched by the database's `dolt_ignore` are **never saved or merged**. `status()` reports them as `ignoredChanges: true` (content that `dolt_status` cannot see), and `destroy` / `detachInstance` treat that content as unmerged work (`UNMERGED_WORK`) unless you pass `discard: true`.
+- `dolt_nonlocal_tables` is **not supported**: a rule redirects writes to another branch, which breaks sandbox isolation. Attach refuses such a database (`UNSUPPORTED_DATABASE`), and so does `syncFromSource` if the source introduces a rule.
+
+## Concurrency, locks and committer identity
+
+- Each workspace opens its own connections per file; one durable writer per file. A process-wide write mutex per canonical file path serializes writers in your process, always acquired in sorted order for multi-file calls, so concurrent merges cannot deadlock. Across processes, a peer waiting for a held lock fails after `busyTimeoutMs`.
+- **A long merge blocks other writers on that file for its whole run**, and an open reader can delay a writer's `COMMIT` up to the busy timeout. `previewMerge` and `previewSync` never change data but take the same write locks for their length and refuse on a dirty source.
+- **Committer identity.** `new Workspace({ committer: { name, email? } })` is applied to every connection that can write, so commits and merge commits are attributable. Set a distinct committer per agent. Without it DoltLite records `doltlite` and an empty email.
+- After `discard: true`, another workspace parked on the deleted sandbox can still read, but its writes fail naming the missing branch. Two workspaces on one sandbox branch (both `resume`) get refused writes with `database is locked` instead of silent overwrites.
+- The library never runs `dolt_gc`. Deleted sandboxes keep their space until you run it (for example through a standalone `DoltLiteInstance`) while no writer is active.
+- Do not use SQLite commit hooks to observe branch changes: ref moves (`dolt_commit`, `dolt_branch`, `dolt_tag`, `dolt_checkout`) fire none.
+
+## Platform notes
+
+- **Windows and in-memory databases:** DoltLite cannot see that another connection has a branch checked out. `dolt_branch -d` then refuses a branch with uncommitted changes instead, and deletes a clean one even if another connection is parked on it. The library's own unmerged-work guard is unaffected.
+- Not supported in v1: in-memory databases, stock SQLite files, lazy clones, remotes and credentials (use a standalone `DoltLiteInstance` for those), and cherry-pick or revert inside a workspace.
+
+## Hints (optional module)
+
+`import { enableHints } from "doltlite-workspace/hints"` gives advisory conflict-risk hints: which tables or rows other workspaces' sandboxes (or the source) have also changed. Hints never block anything; `previewMerge` and `mergeBack` remain the authority. **Table-level hints can be false alarms** (same table, different rows), and "source moved" hints may name tables your app ignores. Same-process workspaces are notified instantly; other processes are detected only with the opt-in `watch({ intervalMs })`.
+
+## Using the package from CommonJS and TypeScript
+
+The package is **ESM-only** and has no top-level `await`, so:
+
+- **ESM:** `import { Workspace } from "doltlite-workspace"`.
+- **CommonJS on Node >= 22.12:** `const { Workspace } = require("doltlite-workspace")` works. On any Node, `const { Workspace } = await import("doltlite-workspace")` works from CommonJS.
+- Bun handles both styles.
+- **TypeScript** needs `"moduleResolution": "node16"`, `"nodenext"` or `"bundler"` to resolve the exports and the `doltlite-workspace/hints` subpath; a `typesVersions` entry helps the old `node10` mode find the hints types.
+
+Why not a dual build: the library keeps process-wide state (the write mutex, in a registry on `globalThis` under `Symbol.for('doltlite-workspace.registry')`), and two builds loaded side by side would keep two separate mutexes. The registry carries a format version and throws if an incompatible copy is found.
+
+## Development
+
+`npm run check` runs the type check, the test suite with coverage thresholds, and the Bun run. Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).

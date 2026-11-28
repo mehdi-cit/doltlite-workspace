@@ -1,6 +1,6 @@
 # Traceability
 
-Updated in each phase. Status after Phase 7 (scenarios in `test/scenarios/`): probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
+Updated in each phase. Status after Phase 8 (`public-api.test.ts`, `test/smoke/run-smoke.mjs`) and Phase 7 (scenarios in `test/scenarios/`): probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
 
 ## Spec tests (1 to 37) -> tests
 
@@ -21,7 +21,7 @@ Updated in each phase. Status after Phase 7 (scenarios in `test/scenarios/`): pr
 | 14 | | `merge-back.test.ts` [T14] (opposite order, no deadlock); `concurrency.test.ts` (acquireMany x100); S08 in Phase 7 |
 | 15, 21 | [P13] | Phase 9 |
 | 16 | [P23] | `branch-model.test.ts` [T16] |
-| 17 | | Phase 8 |
+| 17 | | `test/smoke/run-smoke.mjs` (`npm run test:smoke`): CommonJS `require()` and `import()`, ESM, on Node 24 and Bun; found and fixed the missing `default` export condition (DEVIATIONS 26). Minimum Node 22.12 not available here (DEVIATIONS 27) |
 | 18, 27 | [P19] | `query-execute.test.ts` [T18][T27] |
 | 19 | [P03] | `merge-back.test.ts` [T12] (BEGIN IMMEDIATE contention) and [T06][D27] (checks under the lock) |
 | 20 | [P12] | no library-level test: a busy-snapshot cannot be induced deterministically through the library. The engine never retries inside a transaction (`concurrency.test.ts` busy, `connection.test.ts`) and BEGIN IMMEDIATE avoids the upgrade case (P03, P12 probes) |
@@ -117,4 +117,10 @@ Updated in each phase. Status after Phase 7 (scenarios in `test/scenarios/`): pr
 | S11 | `test/scenarios/s09-s12.test.ts` | T35, D31 |
 | S12 | `test/scenarios/s09-s12.test.ts` | T22, D24, D29, D34 |
 
-Decisions with later phases: D16 (hints), D22/T17 (smoke), D38 (guide), D40 (export surface), D41 is covered by S01, S02 and S06.
+| Decision | Tests (Phase 8) |
+|---|---|
+| D22 (ESM-only, subpath exports, no top-level await, CommonJS consumption) | `test/smoke/run-smoke.mjs`; no `^await` in `src/` (checked at build) |
+| D38 (WORKSPACE_AGENT_GUIDE, describe) | `public-api.test.ts` (length, every method and error code both ways, allowlist imported, no DoltLite SQL); `save-status.test.ts` (describe) |
+| D40 (no tools module; exports `.` and `./hints` only) | `public-api.test.ts` exact export list |
+
+Decisions with later phases: D16 (hints).
