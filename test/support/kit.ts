@@ -18,13 +18,15 @@ export const SCHEMA = "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT NOT NULL);"
 export const SEED = "INSERT INTO t VALUES (1,'base'),(2,'base');";
 
 /** A fresh database on `main` with the t table committed, plus an optional commit on `ws-a` and on `main`. */
-export function fixture(opts: { onWs?: string; onMain?: string; name?: string; schema?: string; seed?: string } = {}) {
+export function fixture(opts: { onWs?: string; onMain?: string; name?: string; schema?: string; seed?: string; noBranch?: boolean } = {}) {
   const dir = makeTempDir();
   const file = createDoltliteDb(dir, opts.name ?? "p.db", { schema: opts.schema ?? SCHEMA, seed: opts.seed ?? SEED });
-  const m0 = openDb(file, "main");
-  m0.prepare("SELECT dolt_branch('ws-a','main')").get();
-  m0.close();
-  commitOn(file, "ws-a", opts.onWs, "ws work");
+  if (opts.noBranch !== true) {
+    const m0 = openDb(file, "main");
+    m0.prepare("SELECT dolt_branch('ws-a','main')").get();
+    m0.close();
+    commitOn(file, "ws-a", opts.onWs, "ws work");
+  }
   commitOn(file, "main", opts.onMain, "main work");
   return { dir, file };
 }

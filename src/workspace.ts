@@ -1,0 +1,108 @@
+import { doltliteAdapter } from "./adapter/doltlite-adapter.js";
+import type { IDatabaseDriverAdapter } from "./adapter/types.js";
+import { LibraryError, WorkspaceOperationError, annotateError } from "./errors.js";
+import { DEFAULT_BUSY_TIMEOUT_MS, type DoltLiteInstance } from "./instance.js";
+import { getRegistry } from "./internal/registry.js";
+import { resolveSandboxName } from "./internal/naming.js";
+import { assertNonNegativeInt } from "./internal/sql.js";
+import { attachInstance } from "./ops/attach.js";
+import { assertNothingUnmerged, deleteSandboxes } from "./ops/teardown.js";
+import type { InstanceAttachOptions, WorkspaceOptions } from "./types.js";
+
+/**
+ * A set of attached DoltLite files, each with a private sandbox branch of the same name (spec 3, 4).
+ * Methods are added phase by phase; this is the branch model: attach, resume, detach, destroy.
+ */
+export class Workspace {
+  readonly sandboxBranchName: string;
+  private readonly prefix: string;
+  private readonly adapter: IDatabaseDriverAdapter;
+  private readonly busyTimeoutMs: number;
+  private readonly options: WorkspaceOptions;
+  private readonly instances = new Map<string, DoltLiteInstance>();
+  private readonly attaching = new Set<string>();
+
+  constructor(options: WorkspaceOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter) {
+    getRegistry(); // an incompatible registry throws here, at first use (D34)
+    if (options.committer !== undefined && (typeof options.committer.name !== "string" || options.committer.name.length === 0)) {
+      throw new LibraryError("INVALID_ARGUMENT", "committer.name must be a non-empty string.");
+    }
+    this.busyTimeoutMs = assertNonNegativeInt(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS, "busyTimeoutMs");
+    const { prefix, name } = resolveSandboxName(options);
+    this.prefix = prefix;
+    this.sandboxBranchName = name;
+    this.options = options;
+    this.adapter = adapter;
+  }
+
+  /** The sandbox prefix in force (D17). */
+  get sandboxPrefix(): string {
+    return this.prefix;
+  }
+
+  async attachInstance(id: string, filePath: string, options: InstanceAttachOptions = {}): Promise<void> {
+    if (typeof id !== "string" || id.length === 0) throw new LibraryError("INVALID_ARGUMENT", "An instance id must be a non-empty string.");
+    if (this.instances.has(id) || this.attaching.has(id)) throw new LibraryError("INVALID_ARGUMENT", `An instance with the id "${id}" is already attached.`, id);
+    this.attaching.add(id);
+    try {
+      const instance = await attachInstance(
+        {
+          adapter: this.adapter, busyTimeoutMs: this.busyTimeoutMs, committer: this.options.committer,
+          sandboxBranch: this.sandboxBranchName, defaultSourceBranch: this.options.defaultSourceBranch
+        },
+        id, filePath, options
+      );
+      this.instances.set(id, instance);
+    } finally {
+      this.attaching.delete(id);
+    }
+  }
+
+  getInstance(id: string): DoltLiteInstance {
+    const instance = this.instances.get(id);
+    if (instance === undefined) throw new LibraryError("INVALID_ARGUMENT", `No instance with the id "${id}" is attached.`, id);
+    return instance;
+  }
+
+  /** @internal Snapshot of the attached instances in attach order. */
+  allInstances(): DoltLiteInstance[] {
+    return [...this.instances.values()];
+  }
+
+  /**
+   * Delete one instance's sandbox branch and close its connection, only if nothing is unmerged (D11).
+   * `discard: true` skips the check and uses -D. A refused or failed detach leaves the instance attached.
+   */
+  async detachInstance(id: string, options: { discard?: boolean } = {}): Promise<void> {
+    const instance = this.getInstance(id);
+    const discard = options.discard === true;
+    try {
+      if (!discard) await assertNothingUnmerged([instance]);
+      const outcomes = await deleteSandboxes([instance], discard, (i) => { this.instances.delete(i.id); });
+      const failed = outcomes[0];
+      if (failed?.status === "failed") throw (failed as unknown as { cause: unknown }).cause;
+    } catch (e) {
+      if (e instanceof LibraryError) {
+        e.instanceId ??= id;
+        throw e;
+      }
+      throw annotateError(e, id);
+    }
+  }
+
+  /**
+   * Delete the sandbox branch of every instance and close all connections (D10). Refuses with UNMERGED_WORK, deleting
+   * nothing, if any instance has unmerged work. `discard: true` skips that check. Not atomic across files: a partial
+   * failure throws WorkspaceOperationError with one outcome per instance, and the call can be repeated.
+   */
+  async destroy(options: { discard?: boolean } = {}): Promise<void> {
+    const discard = options.discard === true;
+    const instances = this.allInstances();
+    if (!discard) await assertNothingUnmerged(instances);
+    const outcomes = await deleteSandboxes(instances, discard, (i) => { this.instances.delete(i.id); });
+    const failures = outcomes.filter((o) => o.status === "failed");
+    if (failures.length > 0) {
+      throw new WorkspaceOperationError("destroy", `${failures.length} of ${outcomes.length} sandbox branch(es) could not be deleted. Call destroy again to retry.`, outcomes);
+    }
+  }
+}

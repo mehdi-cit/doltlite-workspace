@@ -13,7 +13,8 @@ export interface ConnOptions {
   adapter: IDatabaseDriverAdapter;
   /** Canonical file path (no branch). */
   filePath: string;
-  branch: string;
+  /** The branch to open. Omit for a bare open, which lands on the database's default branch (standalone use, attach checks). */
+  branch?: string | undefined;
   busyTimeoutMs: number;
   committer?: { name: string; email?: string } | undefined;
   /** True for workspace-owned connections: caller SQL is vetted by the execution guard (D26). */
@@ -36,7 +37,7 @@ export interface CallerStatement {
  */
 export class Conn {
   readonly filePath: string;
-  readonly branch: string;
+  readonly branch: string | undefined;
   readonly guarded: boolean;
   readonly busyTimeoutMs: number;
   readonly queue = new JobQueue();
@@ -58,7 +59,8 @@ export class Conn {
   /** Open `<file>@<branch>`, set the busy slice and the committer (trap 21), and verify the guard's driver support. */
   static open(o: ConnOptions): Conn {
     assertNonNegativeInt(o.busyTimeoutMs, "busyTimeoutMs");
-    const raw = o.adapter.open(openTarget(o.filePath, o.branch), o.readOnly === true ? { readOnly: true } : undefined);
+    const target = o.branch === undefined ? o.filePath : openTarget(o.filePath, o.branch);
+    const raw = o.adapter.open(target, o.readOnly === true ? { readOnly: true } : undefined);
     const conn = new Conn(o, raw);
     try {
       raw.exec(`PRAGMA busy_timeout = ${nativeBusySlice(o.busyTimeoutMs)}`);
