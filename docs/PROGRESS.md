@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 5: Merge engine, previewMerge, mergeBack, resolutions. Status: in progress (Phase 4 done).
+Phase 6: previewSync and syncFromSource. Status: in progress (Phase 5 done).
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")
@@ -9,13 +9,16 @@ Phase 5: Merge engine, previewMerge, mergeBack, resolutions. Status: in progress
 - [x] Phase 2: Branch model (241 tests; coverage stmts 96.8, branches 91.5, funcs 98.5, lines 97.8)
 - [x] Phase 3: Query, execute, saveWork, status (286 tests; coverage stmts 97.3, branches 92.8, funcs 98.5, lines 98.4)
 - [x] Phase 4: Diff and log (303 tests; coverage stmts 97.0, branches 92.3, funcs 98.3, lines 98.1)
-- [ ] Phase 5: Merge engine
+- [x] Phase 5: Merge engine (366 tests; coverage stmts 97.1, branches 90.9, funcs 99.0, lines 98.4)
 - [ ] Phase 6: Sync
 - [ ] Phase 7: Scenarios
 - [ ] Phase 8: Packaging and docs
 - [ ] Phase 9: Hints
 
 ## Handoff notes
+- Phase 5 built: `ops/merge-engine.ts` (`runMerge`, direction `back`|`sync` already implemented and unit-tested with the fake driver), `ops/merge-back.ts` (`mergeBack`, `previewMerge`, `previewSettings`, `DEFAULT_ROW_LIMIT`), `ops/resolve.ts`, `internal/test-hooks.ts` (`TEST_HOOK`, hook points afterPrepare/beforeCommit/afterCommit). Workspace has `mergeBack`, `previewMerge`.
+- Phase 6 only has to add `ops/sync.ts` (thin: `runMerge` with `direction: "sync"`, operations `syncFromSource`/`previewSync`) plus the two Workspace methods and integration tests (roles reversed, force keeps sandbox, dirty source allowed, UNSAVED_WORK, skip when synced, only the sandbox changes, nonlocal refused, rerun after injected failure).
+- Engine facts: a conflict-raising merge is expected; the "error without conflicts" test uses the report BEFORE resolutions; WorkspaceOperationError/LibraryError from inside prepare pass through; sync holds the sandbox queue (`holdQueue`); `fastForwardedAbort` always names operation "mergeBack" (fix for sync operations in Phase 6 if it is ever reachable).
 - Phase 4 built: `ops/diff.ts` (`diff`, `log`), `Workspace.diff/log`. Uncommitted entries carry `uncommitted: true` (additive field, DEVIATIONS 19).
 - Phase 5 plan (not started): `ops/merge-engine.ts` (lock all files sorted -> pre-checks -> prepare per instance on a merge connection `file@source` -> decision -> commit phase), `ops/merge-back.ts`, `ops/resolve.ts`, test-only failure hook. Reuse `readConflictReport`/`isClean` (ops/report.ts), `Conn.beginImmediate/commit/rollback`, `lockFiles`, `deleteSandboxes` style per-instance connection opening. Facts: conflict merge raises `Merge has N conflict(s)` with the tx open (P05); HEAD unchanged after `--no-ff --no-commit` (P01); after `dolt_commit` in a tx no lock is held but still COMMIT (DEVIATIONS 6); `dolt_conflicts_<t>` columns and suffix collisions (P21); dolt_merge refuses a dirty working set touching the same table (P06).
 - Phase 3 built: `ops/query.ts` (runQuery/runExecute), `ops/save.ts`, `ops/readonly.ts` (`readOnlyJob`, `readStatusRows`, `instanceStatus`, `listInstances`, `allStatus`; Phase 4 adds diff and log here or in a new file), `ops/report.ts` (`readConflictReport`, `isClean`: reused by the Phase 5 engine), `ops/vc.ts` (DoltLiteInstance methods). Workspace now has queryInstance, executeInstance, describe, listInstances, status, saveWork.

@@ -18,7 +18,7 @@ export interface ReportBase {
  */
 export async function readConflictReport(conn: Conn, base: ReportBase, rowLimit?: number): Promise<ConflictReport> {
   const dataConflicts: ConflictReport["dataConflicts"] = [];
-  for (const r of await conn.all('SELECT "table" AS tbl, num_conflicts FROM dolt_conflicts ORDER BY "table"')) {
+  for (const r of await conn.all('SELECT "table" AS tbl, num_conflicts FROM dolt_conflicts WHERE num_conflicts > 0 ORDER BY "table"')) {
     const table = String(r.tbl);
     const entry: ConflictReport["dataConflicts"][number] = { table, count: Number(r.num_conflicts) };
     if (rowLimit !== undefined && rowLimit > 0) {

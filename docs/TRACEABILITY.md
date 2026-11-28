@@ -1,38 +1,38 @@
 # Traceability
 
-Updated in each phase. Status after Phase 4: probes, foundation tests, and the `branch-model`, `query-execute`, `save-status`, `standalone-instance` and `diff-log` integration tests (all under `test/integration/`).
+Updated in each phase. Status after Phase 5: probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
 
 ## Spec tests (1 to 37) -> tests
 
 | Spec test | Probe (Phase 0) | Library test (phase) |
 |---|---|---|
-| 1 | `p01-p04-gates.test.ts` [P01] | Phase 5 |
-| 2 | [P04] | Phase 5 |
-| 3, 5 | `p05-p12.test.ts` [P06] | Phase 5 |
-| 4, 34 | `p13-p23.test.ts` [P21] | Phase 5 |
-| 6 | [P07] | Phase 5 |
+| 1 | `p01-p04-gates.test.ts` [P01] | `merge-back.test.ts` [T01] (diverged and fast-forwardable, two-parent commit) |
+| 2 | [P04] | `merge-back.test.ts` [T02] (all rolled back); `merge-engine.test.ts` (every blocking case rolls back all) |
+| 3, 5 | `p05-p12.test.ts` [P06] | the engine pre-checks UNSAVED_WORK/SOURCE_DIRTY before merging (so a dirty working set never reaches dolt_merge) and always uses ROLLBACK, never `--abort`: `merge-back.test.ts` refusals, `merge-engine.test.ts` |
+| 4, 34 | `p13-p23.test.ts` [P21] | `resolutions.test.ts` [T04][T34] |
+| 6 | [P07] | `merge-back.test.ts` [T06] (including the in-transaction repeat in `merge-engine.test.ts`) |
 | 7 | [P08] | `integration/connection.test.ts` [T28] guard-off `dolt_connect_branch`; `branch-model.test.ts` (sandbox connection opens on the right branch) |
 | 8 | [P09] | `branch-model.test.ts` [T08] (two tests, platform-specific) |
 | 9 | | `branch-model.test.ts` [T09] (cleanup after failed attach, resume, SANDBOX_MISSING, tip) |
-| 10 | | Phase 5 |
+| 10 | | `merge-back.test.ts` [T10] (data, schema, constraint, primary key) |
 | 11 | [P10] | `connection.test.ts` [T11]; `query-execute.test.ts` [T11] (several statements, triggers) |
-| 12 | [P12] | `connection.test.ts` [T12]; `query-execute.test.ts` [T12] (retryable after busyTimeoutMs); Phase 5, 7 |
-| 13 | | `save-status.test.ts` [T13] (saveWork idempotent, partial failure); Phase 5, 7 for the merges |
-| 14 | | Phase 5, 7 |
+| 12 | [P12] | `connection.test.ts`, `query-execute.test.ts`, `merge-back.test.ts` [T12] (retryable, nothing committed, re-run works); S10 in Phase 7 |
+| 13 | | `save-status.test.ts` [T13]; `merge-back.test.ts` [T13] (commit failure continues, crash and re-run); `merge-engine.test.ts`; S09 in Phase 7 |
+| 14 | | `merge-back.test.ts` [T14] (opposite order, no deadlock); `concurrency.test.ts` (acquireMany x100); S08 in Phase 7 |
 | 15, 21 | [P13] | Phase 9 |
 | 16 | [P23] | `branch-model.test.ts` [T16] |
 | 17 | | Phase 8 |
 | 18, 27 | [P19] | `query-execute.test.ts` [T18][T27] |
-| 19 | [P03] | Phase 5 |
-| 20 | [P12] | Phase 5 |
+| 19 | [P03] | `merge-back.test.ts` [T12] (BEGIN IMMEDIATE contention) and [T06][D27] (checks under the lock) |
+| 20 | [P12] | no library-level test: a busy-snapshot cannot be induced deterministically through the library. The engine never retries inside a transaction (`concurrency.test.ts` busy, `connection.test.ts`) and BEGIN IMMEDIATE avoids the upgrade case (P03, P12 probes) |
 | 22 | [P14] | `branch-model.test.ts` [T22] (two tests) |
 | 23 | [P15] | `integration/connection.test.ts` [T23], `branch-model.test.ts` [T23] |
 | 24, 33 | [P16] | `save-status.test.ts` [T33]; `standalone-instance.test.ts` (commit return value, status columns) |
 | 25 | [P17] | `branch-model.test.ts` [T25] |
 | 26 | [P18] | Phase 9 (optional) |
 | 28 | `p02-guard-feasibility.test.ts` [P02] to [P02f] (redefined, DEVIATIONS 1) | `guard.test.ts`, `connection.test.ts` [T28]; `query-execute.test.ts` [T28] through executeInstance, queryInstance and getInstance(id).execute; S07 in Phase 7 |
-| 29 | [P05] | Phase 5 |
-| 30 | | Phase 5 |
+| 29 | [P05] | `merge-back.test.ts` [T29] (peer writes at once after mergeBack), crash-after-prepare test |
+| 30 | | `merge-back.test.ts` [T10][T30] (unique violation), `merge-engine.test.ts` (violations with and without a raised error) |
 | 31 | [P11] | `diff-log.test.ts` [T31] (quotes in branch and table names); every diff and log call binds its ranges |
 | 32 | [P20] | `branch-model.test.ts` [T32] (ignored content refuses destroy; nonlocal refuses attach) |
 | 35 | [P22] | `query-execute.test.ts` (native values); `diff-log.test.ts` [T35] (JSON encoding in diff rows); S11 in Phase 7 |
@@ -85,4 +85,13 @@ Updated in each phase. Status after Phase 4: probes, foundation tests, and the `
 | D31 (JSON encoding in diffs and logs) | `diff-log.test.ts` [T35] |
 | D32 (bound refs, quoteIdent for table names) | `diff-log.test.ts` [T31] |
 
-Decisions with later phases: D3, D14, D16, D18, D27, D30, D40, D41.
+| Decision | Tests (Phase 5) |
+|---|---|
+| D3 / D3a / D3b (all-or-nothing, resolutions, force) | `merge-back.test.ts`, `resolutions.test.ts`, `merge-engine.test.ts` |
+| D14 (schema conflicts, violations block; force cannot fix) | `merge-back.test.ts` [T10] |
+| D20 (SOURCE_DIRTY, repeated in the transaction, preview refuses) | `merge-back.test.ts` [T06], `merge-engine.test.ts` |
+| D24 (BEGIN IMMEDIATE) | `merge-engine.test.ts` (calls), `merge-back.test.ts` [T12] |
+| D27 (locks first, conflict error handled, HEAD check, COMMIT after dolt_commit, continue after a failed commit) | `merge-back.test.ts`, `merge-engine.test.ts` |
+| D30 (row-level rules) | `resolutions.test.ts` |
+
+Decisions with later phases: D16, D18 (sync), D40, D41.

@@ -1,0 +1,269 @@
+// The shared prepare / decide / commit engine of mergeBack, previewMerge, syncFromSource and previewSync
+// (spec 6.3, 6.4; D3, D14, D18, D20, D24, D27, D29). The two directions differ only where spec 6.4 says so.
+import { LibraryError, WorkspaceOperationError, failedOutcome, isRetryable } from "../errors.js";
+import { Conn } from "../internal/connection.js";
+import { lockFiles, notify } from "../internal/registry.js";
+import { isCommitHash } from "../internal/sql.js";
+import type { FailureHook } from "../internal/test-hooks.js";
+import type { DoltLiteInstance } from "../instance.js";
+import type { ConflictReport, InstanceOutcome, MergePreview, ResolutionPlan } from "../types.js";
+import { isClean, readConflictReport } from "./report.js";
+import { applyResolutions, validatePlan, type Direction } from "./resolve.js";
+
+export interface EngineOptions {
+  operation: "mergeBack" | "previewMerge" | "syncFromSource" | "previewSync";
+  direction: Direction;
+  preview: boolean;
+  force: boolean;
+  resolutions: ResolutionPlan | undefined;
+  includeRows: boolean;
+  rowLimit: number;
+  hook?: FailureHook | undefined;
+}
+
+export interface EngineResult {
+  outcomes: InstanceOutcome[];
+  preview?: MergePreview;
+}
+
+/** Per-instance state while the engine runs. */
+interface Slot {
+  inst: DoltLiteInstance;
+  sandbox: string;
+  source: string;
+  /** The branch merged in: the sandbox for mergeBack, the source for syncFromSource. */
+  other: string;
+  /** The branch merged into. */
+  into: string;
+  target?: Conn;
+  /** Closes the target (merge connection) or releases the held sandbox queue. */
+  dispose: () => Promise<void>;
+  sourceDirty: boolean;
+  state: "pending" | "skipped" | "prepared" | "done" | "failed";
+  report?: ConflictReport;
+}
+
+/** Hold the queue of a shared connection for the whole transaction, so other callers wait behind it (D8). */
+async function holdQueue(conn: Conn): Promise<() => void> {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await new Promise<void>((started) => { void conn.enqueue(async () => { started(); await held; }); });
+  return release;
+}
+
+function names(slots: Slot[]): string {
+  return slots.map((s) => s.inst.id).join(", ");
+}
+
+function skippedOutcome(slot: Slot, detail: string): InstanceOutcome {
+  return { instanceId: slot.inst.id, status: "skipped", detail };
+}
+
+/**
+ * Run the merge machinery over `instances`. Locks every file first (sorted), then pre-checks, prepares each instance in an
+ * open `BEGIN IMMEDIATE` transaction, and only if every instance is clean commits them one by one. A preview always rolls back.
+ */
+export async function runMerge(instances: DoltLiteInstance[], opts: EngineOptions): Promise<EngineResult> {
+  validatePlan(opts.resolutions, instances.map((i) => i.id));
+  if (instances.length === 0) return opts.preview ? { outcomes: [], preview: { clean: true, instances: [] } } : { outcomes: [] };
+  const back = opts.direction === "back";
+  const slots: Slot[] = instances.map((inst) => {
+    const o = inst.state.owner;
+    if (o === undefined) throw new LibraryError("INVALID_ARGUMENT", `The instance "${inst.id}" is not owned by a workspace.`, inst.id);
+    return {
+      inst, sandbox: o.sandboxBranch, source: o.sourceBranch,
+      other: back ? o.sandboxBranch : o.sourceBranch, into: back ? o.sourceBranch : o.sandboxBranch,
+      dispose: async () => undefined, sourceDirty: false, state: "pending"
+    };
+  });
+
+  const release = await lockFiles(instances.map((i) => i.filePath)); // step 0: every later step runs under the locks (D27)
+  try {
+    await preChecks(slots, back);
+    return await prepareDecideCommit(slots, opts);
+  } finally {
+    for (const s of slots) {
+      try { s.target?.rollback(); } catch { /* the connection may already be closed */ }
+      try { await s.dispose(); } catch { /* cleanup must not hide the result */ }
+    }
+    release();
+  }
+}
+
+/** Pre-checks, after the locks are held: UNSAVED_WORK (both directions) and SOURCE_DIRTY (mergeBack only, D20). */
+async function preChecks(slots: Slot[], back: boolean): Promise<void> {
+  const unsaved: Slot[] = [];
+  const dirty: Slot[] = [];
+  for (const s of slots) {
+    const conn = s.inst.connection();
+    const { uncommitted, sourceDirty } = await conn.enqueue(async () => ({
+      uncommitted: Number(await conn.scalar("SELECT count(*) FROM dolt_status")),
+      sourceDirty: Number(await conn.scalar("SELECT dirty FROM dolt_branches WHERE name = ?", [s.source])) === 1
+    }));
+    s.sourceDirty = sourceDirty;
+    if (uncommitted > 0) unsaved.push(s);
+    if (back && sourceDirty) dirty.push(s);
+  }
+  if (unsaved.length > 0) {
+    throw new LibraryError("UNSAVED_WORK", `Instance(s) with uncommitted sandbox changes: ${names(unsaved)}. Run saveWork first.`, unsaved.length === 1 ? unsaved[0]?.inst.id : undefined);
+  }
+  if (dirty.length > 0) {
+    throw new LibraryError(
+      "SOURCE_DIRTY",
+      `The source branch has uncommitted changes in: ${dirty.map((s) => `${s.inst.id} (${s.source})`).join(", ")}. Whoever owns those edits must commit or discard them first.`,
+      dirty.length === 1 ? dirty[0]?.inst.id : undefined
+    );
+  }
+}
+
+async function openTarget(slot: Slot, back: boolean): Promise<Conn> {
+  const inst = slot.inst;
+  if (!back) {
+    const conn = inst.connection();
+    const release = await holdQueue(conn);
+    slot.dispose = async () => release();
+    return conn;
+  }
+  const conn = Conn.open({
+    adapter: inst.state.adapter, filePath: inst.filePath, branch: slot.source, busyTimeoutMs: inst.state.busyTimeoutMs,
+    committer: inst.state.committer, guarded: false, ...(inst.state.clock ? { clock: inst.state.clock } : {})
+  });
+  slot.dispose = async () => conn.close();
+  return conn;
+}
+
+async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<EngineResult> {
+  const back = opts.direction === "back";
+  const hook = opts.hook;
+
+  // ---- prepare phase ------------------------------------------------------------------------------------------
+  for (const slot of slots) {
+    try {
+      const conn = await openTarget(slot, back);
+      slot.target = conn;
+      await conn.beginImmediate(); // takes the write lock now, with the busy retries of spec 3.4
+      if (back) {
+        // repeated inside the transaction: reliable here, no peer can make the source dirty while we hold the lock (D20)
+        const dirty = Number(await conn.scalar("SELECT dirty FROM dolt_branches WHERE name = ?", [slot.source])) === 1;
+        if (dirty) throw new LibraryError("SOURCE_DIRTY", `The source branch ${slot.source} of "${slot.inst.id}" got uncommitted changes.`, slot.inst.id);
+      }
+      const ahead = Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [back ? `${slot.source}..${slot.sandbox}` : `${slot.sandbox}..${slot.source}`]));
+      if (ahead === 0) {
+        conn.rollback();
+        slot.state = "skipped"; // idempotent: already contained
+        slot.report = emptyReport(slot);
+        continue;
+      }
+      const headBefore = await conn.scalar("SELECT dolt_hashof('HEAD')");
+      let mergeError: unknown;
+      try {
+        await conn.scalar("SELECT dolt_merge('--no-ff', '--no-commit', ?)", [slot.other]);
+      } catch (e) {
+        mergeError = e; // a conflict raises and leaves the transaction open (D27)
+      }
+      if (mergeError !== undefined && !conn.isTransaction) throw mergeError; // transaction gone: a real failure
+      const headAfter = mergeError === undefined && conn.isTransaction ? await conn.scalar("SELECT dolt_hashof('HEAD')") : headBefore;
+      if (headAfter !== headBefore) return await fastForwardedAbort(slots, slot);
+      if (!back) await assertNoNonlocalRules(conn, slot);
+      const base = { instanceId: slot.inst.id, sourceBranch: slot.source, sandboxBranch: slot.sandbox, sourceDirty: slot.sourceDirty };
+      // an error that explains itself by conflicts, schema conflicts or violations is expected; any other error is a real failure
+      if (mergeError !== undefined && isClean(await readConflictReport(conn, base))) throw mergeError;
+      await applyResolutions(conn, slot.inst.id, opts.direction, opts.force, opts.resolutions?.[slot.inst.id]);
+      const report = await readConflictReport(conn, base, opts.includeRows ? opts.rowLimit : undefined);
+      slot.report = report;
+      slot.state = "prepared";
+    } catch (e) {
+      if (e instanceof LibraryError || e instanceof WorkspaceOperationError) throw e; // refusals and already-built reports; the caller's finally rolls everything back
+      slot.state = "failed";
+      throw failureError(slots, slot, e, opts.operation);
+    }
+    hook?.(`afterPrepare:${slot.inst.id}`);
+  }
+
+  // ---- decision point -----------------------------------------------------------------------------------------
+  const reports = slots.map((s) => s.report).filter((r): r is ConflictReport => r !== undefined);
+  const blocked = slots.filter((s) => s.report !== undefined && !isClean(s.report));
+  if (opts.preview) {
+    for (const s of slots) s.target?.rollback();
+    return { outcomes: [], preview: { clean: blocked.length === 0, instances: reports } };
+  }
+  if (blocked.length > 0) {
+    for (const s of slots) s.target?.rollback(); // ROLLBACK, never dolt_merge('--abort')
+    throw conflictError(slots, blocked, reports, opts.operation);
+  }
+
+  // ---- commit phase --------------------------------------------------------------------------------------------
+  const outcomes: InstanceOutcome[] = [];
+  for (const slot of slots) {
+    if (slot.state === "skipped") {
+      outcomes.push(skippedOutcome(slot, back ? "already merged" : "already contains the source"));
+      continue;
+    }
+    const conn = slot.target as Conn;
+    try {
+      hook?.(`beforeCommit:${slot.inst.id}`);
+      await conn.scalar("SELECT dolt_add('-A')");
+      const value = await conn.scalar("SELECT dolt_commit('-m', ?)", [`Merge ${slot.other} into ${slot.into}`]);
+      if (conn.isTransaction) await conn.commit(); // close the empty transaction dolt_commit opened (D27)
+      slot.state = "done";
+      outcomes.push(isCommitHash(value) ? { instanceId: slot.inst.id, status: "succeeded", commitHash: value } : { instanceId: slot.inst.id, status: "succeeded", detail: String(value) });
+      notify({ kind: back ? "merged" : "saved", filePath: slot.inst.filePath, branch: back ? slot.source : slot.sandbox });
+    } catch (e) {
+      conn.rollback();
+      slot.state = "failed";
+      outcomes.push(failedOutcome(slot.inst.id, e, "commit failed"));
+    }
+    hook?.(`afterCommit:${slot.inst.id}`);
+  }
+  if (outcomes.some((o) => o.status === "failed")) {
+    throw new WorkspaceOperationError(opts.operation, `${opts.operation} committed ${outcomes.filter((o) => o.status === "succeeded").length} instance(s) and failed on ${outcomes.filter((o) => o.status === "failed").length}. Running it again finishes the rest.`, outcomes, reports);
+  }
+  return { outcomes };
+}
+
+function emptyReport(slot: Slot): ConflictReport {
+  return { instanceId: slot.inst.id, sourceBranch: slot.source, sandboxBranch: slot.sandbox, sourceDirty: slot.sourceDirty, dataConflicts: [], schemaConflicts: [], constraintViolations: [] };
+}
+
+/** syncFromSource: a source that introduced dolt_nonlocal_tables rules is refused (D29). */
+async function assertNoNonlocalRules(conn: Conn, slot: Slot): Promise<void> {
+  const rules = Number(await conn.scalar("SELECT count(*) FROM dolt_nonlocal_tables"));
+  if (rules > 0) {
+    throw new LibraryError("UNSUPPORTED_DATABASE", `The source branch ${slot.source} of "${slot.inst.id}" introduced rules in dolt_nonlocal_tables, which this library does not support. Nothing was changed.`, slot.inst.id);
+  }
+}
+
+/** HEAD moved during prepare: the merge was applied durably (a fast-forward). Prepare no more, roll the rest back (D27 item 3). */
+async function fastForwardedAbort(slots: Slot[], moved: Slot): Promise<EngineResult> {
+  const outcomes: InstanceOutcome[] = slots.map((s) =>
+    s === moved
+      ? { instanceId: s.inst.id, status: "succeeded", detail: "fast-forwarded during prepare" }
+      : { instanceId: s.inst.id, status: "failed", detail: "not merged: another instance fast-forwarded during prepare, so everything else was rolled back", error: { message: "rolled back", retryable: false } }
+  );
+  for (const s of slots) s.target?.rollback();
+  throw new WorkspaceOperationError("mergeBack", `Instance "${moved.inst.id}" fast-forwarded during prepare (its merge is already durable). The other instances were rolled back. Run the call again.`, outcomes);
+}
+
+function failureError(slots: Slot[], failed: Slot, error: unknown, operation: string): WorkspaceOperationError {
+  const outcomes: InstanceOutcome[] = slots.map((s) => {
+    if (s === failed) return failedOutcome(s.inst.id, error, "failed during prepare");
+    return skippedOutcome(s, s.state === "prepared" ? "rolled back: another instance failed" : s.state === "skipped" ? "already merged" : "not attempted: another instance failed");
+  });
+  for (const s of slots) s.target?.rollback();
+  const raw = error instanceof Error ? error.message : String(error);
+  return new WorkspaceOperationError(operation, `${operation} failed on "${failed.inst.id}" during prepare: ${raw}${isRetryable(error) ? " (retryable: restart the whole call)" : ""}. Nothing was committed.`, outcomes);
+}
+
+function conflictError(slots: Slot[], blocked: Slot[], reports: ConflictReport[], operation: string): WorkspaceOperationError {
+  const outcomes: InstanceOutcome[] = slots.map((s) => {
+    if (!blocked.includes(s)) return skippedOutcome(s, s.state === "skipped" ? "already merged" : "not merged: rolled back because another instance is blocked");
+    const r = s.report as ConflictReport;
+    const parts = [
+      r.dataConflicts.length > 0 ? `data conflicts in ${r.dataConflicts.map((c) => c.table).join(", ")}` : "",
+      r.schemaConflicts.length > 0 ? `schema conflicts in ${r.schemaConflicts.map((c) => c.table).join(", ")}` : "",
+      r.constraintViolations.length > 0 ? `constraint violations in ${r.constraintViolations.map((c) => c.table).join(", ")}` : ""
+    ].filter(Boolean);
+    return { instanceId: s.inst.id, status: "failed", detail: parts.join("; "), error: { message: parts.join("; "), retryable: false } };
+  });
+  return new WorkspaceOperationError(operation, `${operation} is blocked on ${blocked.map((s) => s.inst.id).join(", ")}. Nothing was committed anywhere. Resolve with a resolutions plan, force: true (data conflicts only), or fix the data and save again.`, outcomes, reports);
+}
