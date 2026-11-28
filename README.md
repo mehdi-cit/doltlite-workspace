@@ -204,4 +204,4 @@ Why not a dual build: the library keeps process-wide state (the write mutex, in 
 
 ## Development
 
-`npm run check` runs the type check, the test suite with coverage thresholds, and the Bun run. Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).
+`npm run check` runs the type check, the test suite with coverage thresholds, and the Bun run (one `bun test` process per file; until the driver's Bun crash is fixed that last step can fail at random, see docs/BUN_CRASH.md). Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).

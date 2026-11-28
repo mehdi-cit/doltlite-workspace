@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-Phase 9: Hints module (`./hints`). Status: in progress (Phase 8 done).
+ALL PHASES DONE. Final checklist: see the report. Open issue for the owner: Bun crashes (docs/BUN_CRASH.md).
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")
@@ -13,9 +13,11 @@ Phase 9: Hints module (`./hints`). Status: in progress (Phase 8 done).
 - [x] Phase 6: Sync (384 tests on Node; coverage stmts 97.0, branches 91.0, funcs 99.0, lines 98.4). Bun: see docs/BUN_CRASH.md
 - [x] Phase 7: Scenarios (400 tests on Node; S01 to S12 pass three runs in a row on Node and, per file, on Bun)
 - [x] Phase 8: Packaging and docs (413 tests; coverage stmts 97.0, branches 91.0, funcs 99.0, lines 98.4; smoke 4/4)
-- [ ] Phase 9: Hints
+- [x] Phase 9: Hints (434 tests on Node; coverage stmts 96.5, branches 89.9, funcs 99.2, lines 98.5)
 
 ## Handoff notes
+- Phase 9 built: `src/hints/{index,overlap,poll}.ts`, `test/integration/hints.test.ts` (20 tests, stable over 5 runs), smoke test imports `doltlite-workspace/hints` in both consumers.
+- Final state: Node: typecheck, 434 tests, coverage thresholds, smoke all pass. Bun: every test passes when its process does not crash, but `@dolthub/doltlite` crashes Bun at random (1 of 5 full runs clean): docs/BUN_CRASH.md.
 - Phase 8 built: `src/index.ts` (exact surface), `src/agent-guide.ts` (135 lines), `LIBRARY_ERROR_CODES` in `errors.ts`, `README.md`, `test/smoke/run-smoke.mjs`, `test/unit/public-api.test.ts`. `package.json` exports have a `default` condition (DEVIATIONS 26). The `./hints` export points at `dist/hints/index.js`, which Phase 9 must create; the smoke test does not check it yet (add an `import "doltlite-workspace/hints"` check in Phase 9).
 - Phase 9 to do: `src/hints/{index,poll,overlap}.ts` per spec section 8 and README's Hints section; tests for T15, T21 (read-only connection on `<file>@<other>`), in-process notifications (`notify` in registry already called on saved/merged/attached/detached), `watch({intervalMs})` with a peer process, prefix compared with `substr`, JSON-serializable hints, D41 noise. Hints must never block anything.
 - Phase 7 built: `test/support/world.ts` (the three fixture databases, `attachWorld`, `ignoredSnapshot`, `worldState`, peer helpers), `test/support/app-queries.ts`, `test/scenarios/s01-s02, s03-s05, s06-s08, s09-s12`. Event-loop timing assertions are deliberately loose (a blocked loop would show a gap of the whole timeout).

@@ -1,6 +1,6 @@
 # Traceability
 
-Updated in each phase. Status after Phase 8 (`public-api.test.ts`, `test/smoke/run-smoke.mjs`) and Phase 7 (scenarios in `test/scenarios/`): probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
+Updated in each phase. Status after Phase 9 (`hints.test.ts`), Phase 8 (`public-api.test.ts`, `test/smoke/run-smoke.mjs`) and Phase 7 (scenarios in `test/scenarios/`): probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
 
 ## Spec tests (1 to 37) -> tests
 
@@ -19,7 +19,7 @@ Updated in each phase. Status after Phase 8 (`public-api.test.ts`, `test/smoke/r
 | 12 | [P12] | `connection.test.ts`, `query-execute.test.ts`, `merge-back.test.ts` [T12] (retryable, nothing committed, re-run works); S10 in Phase 7 |
 | 13 | | `save-status.test.ts` [T13]; `merge-back.test.ts` [T13] (commit failure continues, crash and re-run); `merge-engine.test.ts`; S09 in Phase 7 |
 | 14 | | `merge-back.test.ts` [T14] (opposite order, no deadlock); `concurrency.test.ts` (acquireMany x100); S08 in Phase 7 |
-| 15, 21 | [P13] | Phase 9 |
+| 15, 21 | [P13] | `hints.test.ts` [T15] (uncommitted rows only with includeUncommitted, through a short-lived read-only connection) and [T21] (it blocks nobody: write, save, destroy afterwards) |
 | 16 | [P23] | `branch-model.test.ts` [T16] |
 | 17 | | `test/smoke/run-smoke.mjs` (`npm run test:smoke`): CommonJS `require()` and `import()`, ESM, on Node 24 and Bun; found and fixed the missing `default` export condition (DEVIATIONS 26). Minimum Node 22.12 not available here (DEVIATIONS 27) |
 | 18, 27 | [P19] | `query-execute.test.ts` [T18][T27] |
@@ -29,7 +29,7 @@ Updated in each phase. Status after Phase 8 (`public-api.test.ts`, `test/smoke/r
 | 23 | [P15] | `integration/connection.test.ts` [T23], `branch-model.test.ts` [T23] |
 | 24, 33 | [P16] | `save-status.test.ts` [T33]; `standalone-instance.test.ts` (commit return value, status columns) |
 | 25 | [P17] | `branch-model.test.ts` [T25] |
-| 26 | [P18] | Phase 9 (optional) |
+| 26 | [P18] | informational probe only; hints use `dolt_branches` (hash, dirty) as spec 8 says, not `data_version` (DEVIATIONS 11) |
 | 28 | `p02-guard-feasibility.test.ts` [P02] to [P02f] (redefined, DEVIATIONS 1) | `guard.test.ts`, `connection.test.ts` [T28]; `query-execute.test.ts` [T28]; `s06-s08.test.ts` [S07] (agent escape attempts) |
 | 29 | [P05] | `merge-back.test.ts` [T29] (peer writes at once after mergeBack), crash-after-prepare test |
 | 30 | | `merge-back.test.ts` [T10][T30] (unique violation), `merge-engine.test.ts` (violations with and without a raised error) |
@@ -123,4 +123,12 @@ Updated in each phase. Status after Phase 8 (`public-api.test.ts`, `test/smoke/r
 | D38 (WORKSPACE_AGENT_GUIDE, describe) | `public-api.test.ts` (length, every method and error code both ways, allowlist imported, no DoltLite SQL); `save-status.test.ts` (describe) |
 | D40 (no tools module; exports `.` and `./hints` only) | `public-api.test.ts` exact export list |
 
-Decisions with later phases: D16 (hints).
+| Decision | Tests (Phase 9) |
+|---|---|
+| D16 (on-demand hints, same-process notifications, watch for other processes, advisory only) | `hints.test.ts` (overlap, source-moved, notifications, watch, never blocks) |
+| D17 (prefix, compared with substr not LIKE) | `hints.test.ts` prefix with `_` |
+| D19 / D24 (uncommitted rows through a read-only connection, no commit hooks) | `hints.test.ts` includeUncommitted, watch |
+| D41 (source-moved may name tables the app does not use) | `hints.test.ts` [D41] (trigger-written table) |
+| D31 (hints are JSON-serializable, large integers as decimal strings) | `hints.test.ts` |
+
+Every behavior-defining decision D1 to D41 appears above or in an earlier table, except the ones that only describe removed or superseded material (D21, D36, D37).

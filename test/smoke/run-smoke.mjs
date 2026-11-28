@@ -60,6 +60,7 @@ try {
       body: `
 const path = require("node:path");
 const { Workspace, WORKSPACE_AGENT_GUIDE, toJsonValue } = require("doltlite-workspace");
+const { enableHints } = require("doltlite-workspace/hints");
 (async () => {
   const viaImport = await import("doltlite-workspace");
   if (viaImport.Workspace !== Workspace) throw new Error("require() and import() returned different copies");
@@ -68,6 +69,9 @@ const { Workspace, WORKSPACE_AGENT_GUIDE, toJsonValue } = require("doltlite-work
   const status = await ws.status();
   if (status.length !== 1 || status[0].id !== "a" || status[0].uncommitted.length !== 0) throw new Error("unexpected status " + JSON.stringify(status));
   if (typeof WORKSPACE_AGENT_GUIDE !== "string" || toJsonValue(5n) !== "5") throw new Error("exports are wrong");
+  const hints = enableHints(ws);
+  if (JSON.stringify(await hints.conflictHints()) !== "[]") throw new Error("hints should be empty");
+  hints.stop();
   await ws.destroy();
   console.log("OK commonjs " + JSON.stringify(status[0].sourceBranch));
 })().catch((e) => { console.error(e); process.exit(1); });`
@@ -76,11 +80,15 @@ const { Workspace, WORKSPACE_AGENT_GUIDE, toJsonValue } = require("doltlite-work
       file: "check.mjs",
       body: `
 import { Workspace, WORKSPACE_AGENT_GUIDE, toJsonValue } from "doltlite-workspace";
+import { enableHints } from "doltlite-workspace/hints";
 const ws = new Workspace({ busyTimeoutMs: 1000, defaultSourceBranch: "main" });
 await ws.attachInstance("a", process.argv[2]);
 const status = await ws.status();
 if (status.length !== 1 || status[0].id !== "a" || status[0].uncommitted.length !== 0) throw new Error("unexpected status " + JSON.stringify(status));
 if (typeof WORKSPACE_AGENT_GUIDE !== "string" || toJsonValue(5n) !== "5") throw new Error("exports are wrong");
+const hints = enableHints(ws);
+if (JSON.stringify(await hints.conflictHints()) !== "[]") throw new Error("hints should be empty");
+hints.stop();
 await ws.destroy();
 console.log("OK esm " + JSON.stringify(status[0].sourceBranch));`
     }

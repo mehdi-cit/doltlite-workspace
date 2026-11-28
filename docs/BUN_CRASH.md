@@ -33,7 +33,7 @@ Forcing garbage collection does not cure it, closing connections is not required
 
 ## Effect on this project
 - The library only opens and closes connections the way any user would (attach, merge connections, hints readers). Nothing in it is unusual for the driver.
-- The test suite opens thousands of connections. `bun test` runs all files in one process, and crashed in about one run of three. `test/run-bun.mjs` (the `test:bun` script) runs one `bun test` process per file, the same isolation Vitest gives with `pool: "forks"`. That lowers the odds but does not remove them: 2 of 4 full runs still lost two files.
+- The test suite opens thousands of connections. `bun test` runs all files in one process, and crashed in about one run of three. `test/run-bun.mjs` (the `test:bun` script) runs one `bun test` process per file, the same isolation Vitest gives with `pool: "forks"`. That lowers the odds but does not remove them. Measured at the end of Phase 9 (25 test files, about 430 tests): of 5 full `npm run test:bun` runs only 1 completed without a crash; the others lost 1, 2, 1 and 3 files (the heaviest integration files). Not one assertion failed in any run: every file that did not crash passed, with the same results as Node.
 - Every test file passes on Bun when it does not crash (384 tests), and all results are identical to Node.
 - No test is retried or skipped to hide this.
 

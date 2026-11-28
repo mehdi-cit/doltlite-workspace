@@ -30,6 +30,14 @@ describe("the public surface (spec section 5)", () => {
     expect(typeof api.doltliteAdapter.open).toBe("function");
   });
 
+  it("the hints entry point exports exactly enableHints, and it returns the Hints object of spec section 8", async () => {
+    const hints = await import("../../src/hints/index.js");
+    expect(Object.keys(hints).sort()).toEqual(["enableHints"]);
+    const h = hints.enableHints(new api.Workspace());
+    for (const m of ["conflictHints", "on", "watch", "stop"]) expect(typeof (h as unknown as Record<string, unknown>)[m]).toBe("function");
+    h.stop();
+  });
+
   it("the Workspace has every spec method and sandboxBranchName", () => {
     const proto = Object.getOwnPropertyNames(api.Workspace.prototype);
     for (const m of WORKSPACE_METHODS) expect(proto).toContain(m);
