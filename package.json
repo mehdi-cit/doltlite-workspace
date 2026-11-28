@@ -33,7 +33,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "GUIDE.md"
   ],
   "peerDependencies": {
     "@dolthub/doltlite": ">=0.51.15 <1.0.0"

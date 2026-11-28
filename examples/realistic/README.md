@@ -1,6 +1,6 @@
 # Building an application on doltlite-workspace: the realistic example, end to end
 
-Most applications that use `doltlite-workspace` look like this one: several DoltLite databases, some of them seen only through queries, an in-memory model the app's own code works on, and one safe step that writes every change back. This folder is a small, complete, tested version of that. Read it as a guide; every snippet below is real code from the folder. All data is synthetic.
+Most applications that use `doltlite-workspace` look like this one: several DoltLite databases, some of them seen only through queries, an in-memory model the app's own code works on, and one safe step that writes every change back. This folder is a small, complete, tested version of that. Read it as a walk-through of one application; every snippet below is real code from the folder. The self-contained reference for building your own is [`GUIDE.md`](../../GUIDE.md). All data is synthetic.
 
 ```sh
 npm run build

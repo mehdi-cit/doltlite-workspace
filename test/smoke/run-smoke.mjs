@@ -41,7 +41,7 @@ try {
   const packed = JSON.parse(npm(["pack", "--json", "--pack-destination", work], root));
   const tarball = path.join(work, packed[0].filename);
   const entries = packed[0].files.map((f) => f.path);
-  for (const needed of ["dist/index.js", "dist/index.d.ts", "README.md", "package.json"]) {
+  for (const needed of ["dist/index.js", "dist/index.d.ts", "README.md", "GUIDE.md", "package.json"]) {
     if (!entries.includes(needed)) throw new Error(`the tarball lacks ${needed}`);
   }
   if (entries.some((f) => /^(src|test|docs|design)\//.test(f))) throw new Error("the tarball contains source, tests, docs or design files");

@@ -9,6 +9,8 @@ DoltLite is SQLite with Dolt-style version control (branches, commits, merges) e
 - The **source branch** is the branch a sandbox was copied from (usually `main`) and merges back into.
 - An **execution guard** keeps code that runs caller-supplied SQL inside its sandbox, so an agent that only holds the `Workspace` cannot reach version control directly.
 
+> **Building an application?** [`GUIDE.md`](GUIDE.md) is one self-contained guide (install, every call, life-cycle patterns, connecting your own domain model with or without the mapper, subsets, several databases, verification, operations). It ships in the package.
+
 ## Install
 
 ```sh
