@@ -1,0 +1,69 @@
+import { randomBytes } from "node:crypto";
+import { LibraryError } from "../errors.js";
+
+const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+export const DEFAULT_SANDBOX_PREFIX = "ws-";
+
+/** A random id of 8 lowercase letters and digits (spec 14). */
+function randomId(): string {
+  const bytes = randomBytes(8);
+  let id = "";
+  for (const b of bytes) id += ALPHABET[b % ALPHABET.length];
+  return id;
+}
+
+/** Why DoltLite would reject `name` as a branch name (spec 4.2 list), or undefined if it would not. */
+export function branchNameViolation(name: string): string | undefined {
+  if (name.length === 0) return "empty name";
+  if (["HEAD", "head", "WORKING", "STAGED", "-", "@"].includes(name)) return `reserved name ${name}`;
+  if (/^[0-9a-fA-F]{40}$/.test(name)) return "40 hex characters";
+  if (name.startsWith("/") || name.endsWith("/")) return "leading or trailing slash";
+  if (name.endsWith(".")) return "trailing dot";
+  for (const component of name.split("/")) {
+    if (component.startsWith(".")) return "component starting with a dot";
+    if (component.endsWith(".lock")) return "component ending in .lock";
+  }
+  for (const ch of name) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code <= 0x20 || code === 0x7f) return "space or control character";
+    if (":?[\\^~*".includes(ch)) return `forbidden character ${ch}`;
+  }
+  if (name.includes("..")) return "contains ..";
+  if (name.includes("@{")) return "contains @{";
+  return undefined;
+}
+
+/** Validate the prefix option. An empty prefix would make every branch look like a sandbox (hints), so it is refused. */
+export function validatePrefix(prefix: string): string {
+  if (typeof prefix !== "string" || prefix.length === 0) {
+    throw new LibraryError("INVALID_ARGUMENT", "sandboxPrefix must be a non-empty string.");
+  }
+  const violation = branchNameViolation(prefix + "x");
+  if (violation !== undefined) throw new LibraryError("INVALID_ARGUMENT", `sandboxPrefix "${prefix}" cannot start a branch name: ${violation}.`);
+  return prefix;
+}
+
+/** Generate `<prefix><id>`. Never 40 hex characters and never a rule violation. */
+export function generateSandboxName(prefix: string): string {
+  for (;;) {
+    const name = prefix + randomId();
+    if (branchNameViolation(name) === undefined) return name;
+  }
+}
+
+/**
+ * The sandbox branch name of a workspace: a custom name is used verbatim but must start with the prefix (D17).
+ * DoltLite's own `invalid branch name` error for other violations passes through raw.
+ */
+export function resolveSandboxName(options: { sandboxBranchName?: string | undefined; sandboxPrefix?: string | undefined }): {
+  prefix: string;
+  name: string;
+} {
+  const prefix = validatePrefix(options.sandboxPrefix ?? DEFAULT_SANDBOX_PREFIX);
+  const custom = options.sandboxBranchName;
+  if (custom === undefined) return { prefix, name: generateSandboxName(prefix) };
+  if (typeof custom !== "string" || !custom.startsWith(prefix)) {
+    throw new LibraryError("INVALID_SANDBOX_NAME", `The sandbox branch name "${String(custom)}" must start with the sandbox prefix "${prefix}".`);
+  }
+  return { prefix, name: custom };
+}

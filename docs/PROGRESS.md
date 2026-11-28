@@ -1,11 +1,11 @@
 # Progress
 
 ## Current phase
-Phase 0: Setup, driver discovery and probes. Status: **done, waiting for the user's go-ahead for Phase 1** (the checkpoint report is given).
+Phase 2: Branch model. Status: in progress (Phase 1 done).
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")
-- [ ] Phase 1: Foundations
+- [x] Phase 1: Foundations (212 tests; coverage stmts 99.8, branches 96.7, funcs 100, lines 100)
 - [ ] Phase 2: Branch model
 - [ ] Phase 3: Query, execute, saveWork, status
 - [ ] Phase 4: Diff and log
@@ -16,6 +16,8 @@ Phase 0: Setup, driver discovery and probes. Status: **done, waiting for the use
 - [ ] Phase 9: Hints
 
 ## Handoff notes
+- Phase 1 built: `errors, types, adapter/*, internal/{registry,mutex,queue,busy,sql,guard,json,naming,paths,connection}`. `Conn` API: `open`, `enqueue`, `all/get/scalar/run/exec`, `beginImmediate`, `commit`, `rollback`, `prepareCaller` (guard), `rawStatement`, `restoreSettings`, `close`. Internal helpers are async (busy retry) and meant to run inside `enqueue`. `src/index.ts` does not exist yet (Phase 8).
+- Serena may now be used for navigation (PROMPT 0).
 - Gates: P01, P03, P04 pass. P02 (`setAuthorizer`) failed; the user chose option 2, and the guard is now designed on `EXPLAIN` bytecode inspection: `docs/GUARD_DESIGN.md`. Phase 1's `guard.ts` implements that design, not an authorizer.
 - Adapter differences to hide: `inTransaction` -> `isTransaction`; errors use `errcode` (5, 517); no `setAuthorizer`, so `adapter/types.ts` drops `AuthorizerCallback` and `setAuthorizer` (DEVIATIONS 1).
 - Probes: 38 tests, Node and Bun. Observations in `docs/probe-observations/`.

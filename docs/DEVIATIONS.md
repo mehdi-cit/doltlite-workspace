@@ -14,3 +14,5 @@
 | 10 | Spec 12 test 21 | A writer's `COMMIT` did not wait for an idle read-only connection with an open read transaction (P13). | Informational. Nothing depends on it. |
 | 11 | Spec 12 test 26 | `PRAGMA data_version` changes on a peer's autocommit write, `dolt_commit`, `dolt_branch` and `dolt_tag` (P18). | Informational; usable as a cheap first-level poll in hints, but it also fires on ordinary writes. |
 | 12 | `package.json` engines | Bun floor set to the tested version 1.4.5; the driver declares no Bun engine. Node floor `>=22.12.0` (driver allows `>=18`). | Revisit if an older Bun is tested. |
+| 13 | Spec 4.2 (sandbox prefix) | The spec does not say what an empty `sandboxPrefix` means. An empty prefix would make every branch look like a sandbox to the hints module. | Internal choice: an empty or rule-violating prefix is refused with `INVALID_ARGUMENT`. |
+| 14 | Spec 5 (`attachInstance` registers) / D34 | `Conn.open` verifies on every guarded connection that `EXPLAIN` exposes function calls (replaces the `setAuthorizer` check, see item 1). | Throws `UNSUPPORTED_DRIVER`. Cost: one EXPLAIN per connection open. |

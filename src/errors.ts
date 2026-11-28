@@ -1,0 +1,102 @@
+import type { ConflictReport, InstanceOutcome } from "./types.js";
+
+/** Codes of the typed errors the library raises itself (spec section 7). */
+export type LibraryErrorCode =
+  | "NO_SOURCE_BRANCH"
+  | "SOURCE_BRANCH_MISSING"
+  | "SANDBOX_EXISTS"
+  | "SANDBOX_MISSING"
+  | "INVALID_SANDBOX_NAME"
+  | "UNSAVED_WORK"
+  | "SOURCE_DIRTY"
+  | "UNMERGED_WORK"
+  | "TRANSACTION_CONTROL_NOT_ALLOWED"
+  | "NOT_ALLOWED_IN_WORKSPACE"
+  | "FILE_NOT_FOUND"
+  | "UNSUPPORTED_DATABASE"
+  | "UNSUPPORTED_DRIVER"
+  | "NOT_A_DOLTLITE_DATABASE"
+  | "INVALID_ARGUMENT";
+
+/** A plain typed error with a `code`. Not presented as a DoltLite error and never retryable by itself. */
+export class LibraryError extends Error {
+  readonly code: LibraryErrorCode;
+  readonly retryable = false;
+  instanceId?: string;
+
+  constructor(code: LibraryErrorCode, message: string, instanceId?: string) {
+    super(message);
+    this.name = "LibraryError";
+    this.code = code;
+    if (instanceId !== undefined) this.instanceId = instanceId;
+  }
+}
+
+interface NativeErrorShape {
+  errcode?: unknown;
+  message?: unknown;
+}
+
+const SQLITE_BUSY = 5;
+
+const RETRYABLE_MESSAGES = [
+  "database is locked",
+  "cannot commit: database is busy or branch HEAD changed. Please retry your transaction."
+];
+
+/**
+ * True for SQLITE_BUSY (5) and its extended codes such as SQLITE_BUSY_SNAPSHOT (517), and for the
+ * message texts of spec section 7. The driver reports the result code in `errcode` (DEVIATIONS 3).
+ */
+export function isRetryable(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if (error instanceof LibraryError) return false;
+  const e = error as NativeErrorShape;
+  if (typeof e.errcode === "number" && (e.errcode & 0xff) === SQLITE_BUSY) return true;
+  const message = typeof e.message === "string" ? e.message : "";
+  return RETRYABLE_MESSAGES.some((m) => message.includes(m));
+}
+
+/**
+ * Attach `instanceId` and `retryable` to a native error and return it. The message is never rewritten.
+ * A value that is not an object is wrapped in an Error first.
+ */
+export function annotateError(error: unknown, instanceId: string): Error & { instanceId: string; retryable: boolean } {
+  const err = (error instanceof Error ? error : new Error(String(error))) as Error & { instanceId: string; retryable: boolean };
+  err.instanceId = instanceId;
+  err.retryable = err instanceof LibraryError ? false : isRetryable(err);
+  return err;
+}
+
+/** A failed outcome. The raw native error is kept as a non-enumerable `cause`, so the outcome stays JSON-serializable. */
+export function failedOutcome(instanceId: string, error: unknown, detail?: string): InstanceOutcome {
+  const message = error instanceof Error ? error.message : String(error);
+  const outcome: InstanceOutcome = {
+    instanceId,
+    status: "failed",
+    ...(detail === undefined ? {} : { detail }),
+    error: { message, retryable: isRetryable(error) }
+  };
+  Object.defineProperty(outcome, "cause", { value: error, enumerable: false, writable: true, configurable: true });
+  return outcome;
+}
+
+/** Thrown by multi-instance calls. Carries the per-instance outcomes and, for merge-like calls, the reports. */
+export class WorkspaceOperationError extends Error {
+  readonly operation: string;
+  readonly outcomes: InstanceOutcome[];
+  readonly reports: ConflictReport[];
+
+  constructor(operation: string, message: string, outcomes: InstanceOutcome[], reports: ConflictReport[] = []) {
+    super(message);
+    this.name = "WorkspaceOperationError";
+    this.operation = operation;
+    this.outcomes = outcomes;
+    this.reports = reports;
+  }
+
+  /** JSON form without `cause`. */
+  toJSON(): { name: string; message: string; operation: string; outcomes: InstanceOutcome[]; reports: ConflictReport[] } {
+    return { name: this.name, message: this.message, operation: this.operation, outcomes: this.outcomes, reports: this.reports };
+  }
+}
