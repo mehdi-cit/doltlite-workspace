@@ -2,7 +2,7 @@
 
 Work on several local [DoltLite](https://github.com/dolthub/doltlite) database files at once, each in a private **sandbox branch**, and merge every sandbox back **all or nothing**.
 
-DoltLite is SQLite with Dolt-style version control (branches, commits, merges) exposed as SQL functions. This library is a thin, ESM-only TypeScript layer on top of the `@dolthub/doltlite` driver. You import it into your own Node.js or Bun application. It is a pure code API: it never calls an LLM or any other third-party service. Code you write, or an agent you control, edits the sandboxes and calls group operations across all attached databases: `saveWork`, `syncFromSource`, `mergeBack`, previews, status, diff and log.
+DoltLite is SQLite with Dolt-style version control (branches, commits, merges) exposed as SQL functions. This library is a thin, ESM-only TypeScript layer on top of the `@dolthub/doltlite` driver. You import it into your own Node.js server-side application. It is a pure code API: it never calls an LLM or any other third-party service. Code you write, or an agent you control, edits the sandboxes and calls group operations across all attached databases: `saveWork`, `syncFromSource`, `mergeBack`, previews, status, diff and log.
 
 - A **workspace** has one sandbox branch name, used on every attached file.
 - An **instance** is one attached database file under an id you choose.
@@ -10,6 +10,58 @@ DoltLite is SQLite with Dolt-style version control (branches, commits, merges) e
 - An **execution guard** keeps code that runs caller-supplied SQL inside its sandbox, so an agent that only holds the `Workspace` cannot reach version control directly.
 
 > **Building an application?** [`GUIDE.md`](GUIDE.md) is one self-contained guide (install, every call, life-cycle patterns, connecting your own domain model with or without the mapper, subsets, several databases, verification, operations). It ships in the package.
+
+## How it fits in your application
+
+Take a small sales application with three databases: `crm.db` (customers, seen only through two queries, active customers and their regions, yet fully writable through them), `catalog.db` (products) and `orders.db` (orders and their lines). One request, job or agent task is **one workspace**: it attaches the three files, works only in private sandbox branches, and publishes everything at once.
+
+```
+  your Node.js server-side app
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │  a request, a job or an agent task                                       │
+ │        │                                                                 │
+ │        ▼                                                                 │
+ │  your domain code ─── plain SQL, your own repository, or the mapper      │
+ │        │ queryInstance / executeInstance (sandboxes only, guarded)       │
+ │        ▼                                                                 │
+ │  Workspace: one unit of work ─── saveWork · previewMerge · mergeBack     │
+ └────────┬──────────────────────┬──────────────────────┬───────────────────┘
+          │ sandbox ws-7f3a      │ sandbox ws-7f3a      │ sandbox ws-7f3a
+          ▼                      ▼                      ▼
+     crm.db                 catalog.db             orders.db       one DoltLite file each
+     main ◄── merge         main ◄── merge         main ◄── merge  all three files, or none
+```
+
+Nothing your code does reaches `main` until `mergeBack`, and `mergeBack` changes every file or none.
+
+**The flow of one unit of work** (the same steps whatever the size of your app):
+
+```
+ 1  startup   createDatabase(...) for each file (FILE_EXISTS = already there); housekeeping
+ 2  attach    new Workspace({ committer })  →  attachInstance("crm" | "catalog" | "orders", path)
+ 3  read      queryInstance: Q1 active customers + Q2 their regions (a subset of crm), products, orders
+ 4  model     your objects: Customer, Order, Product (by hand, or compose() from the mapper)
+ 5  change    upgrade a tier, add an order with two lines, change a price, import a JSON price list
+ 6  write     executeInstance with parameters (or the mapper: diff → merge → order → toSql)
+ 7  save      saveWork("…")                    commits every sandbox; main untouched
+ 8  review    status() · diff() · log() · previewMerge()      nothing changes yet
+ 9  publish   mergeBack({ validate })          every file or none; your rules checked under the locks
+10  end       destroy()                        sandboxes deleted (destroy({ discard: true }) to throw away)
+```
+
+**When someone else changed the same data meanwhile:**
+
+```
+ saveWork ──► mergeBack ──► clean? ── yes ──► main updated in every file
+                               │
+                               └── no: a conflict, a broken unique key or your validate rule says no
+                                       nothing changed anywhere (WorkspaceOperationError says why)
+                                       ├── resolutions plan: "sandbox" or "source" per table or row
+                                       ├── syncFromSource, fix it in your own objects, save, merge again
+                                       └── destroy({ discard: true }): the real data never saw your work
+```
+
+The library is plain code you call: no server, no ORM, no network service, no LLM. How rows become objects is your choice: hand-written SQL, your own repository classes, or the optional mapper (`doltlite-workspace/mapper`). An AI agent or other untrusted code gets `ws.agentView()`, which can work and save in the sandboxes but cannot merge.
 
 ## Install
 
@@ -24,7 +76,7 @@ npm install doltlite-workspace @dolthub/doltlite
 ## Quick start
 
 ```ts
-import { Workspace } from "doltlite-workspace";
+import { Workspace, WorkspaceOperationError } from "doltlite-workspace";
 
 const ws = new Workspace({ committer: { name: "Order Importer", email: "importer@example.invalid" } });
 
@@ -39,10 +91,16 @@ await ws.executeInstance("billing", "INSERT INTO invoices (customer_id, total_ce
 console.log(await ws.status());                 // what changed, per instance
 await ws.saveWork("price change and invoice");  // commit every sandbox
 
-const preview = await ws.previewMerge();        // nothing is changed
-if (preview.clean) {
+try {
+  const preview = await ws.previewMerge();      // nothing is changed
+  if (!preview.clean) throw new Error("conflicts: see preview.instances");
   await ws.mergeBack();                         // all instances or none
   await ws.destroy();                           // delete the sandbox branches
+} catch (error) {
+  // after a partial merge (some files merged, one failed) keep the sandboxes and call mergeBack() again
+  if (error instanceof WorkspaceOperationError && error.partial) throw error;
+  await ws.destroy({ discard: true });          // otherwise nothing reached main: drop the sandboxes
+  throw error;
 }
 ```
 
@@ -73,7 +131,7 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 
 **Where they live.** Wherever you decide: you pass the path of each file, and the library never chooses, moves or deletes a file. The folder must already exist. (The library's own tests and examples use throwaway files in your OS temp folder and delete them.)
 
-**What a database is.** One `.db` file holds everything: the tables, the whole history and every branch, **including the sandbox branches**. While the file is open DoltLite keeps a small hidden sidecar next to it, `.<name>.db-lock` (its write lock). Leave it alone and keep it out of version control; there is no write-ahead log. So one database means one file to copy, back up or delete.
+**What a database is.** One `.db` file holds everything: the tables, the whole history and every branch, **including the sandbox branches**. DoltLite keeps a small hidden sidecar next to it, `.<name>.db-lock` (its write lock); it stays after the process ends, also after a crash, and does not block reopening. Leave it alone and keep it out of version control; there is no write-ahead log. So one database means one file to copy, back up or delete.
 
 **Creating a database.** `createDatabase` is the one place the library creates a file:
 
@@ -98,7 +156,7 @@ await ws.attachInstance("notes", file); // createDatabase returns the canonical 
 
 **Existing SQLite files.** A plain SQLite file has no version control and is refused (`NOT_A_DOLTLITE_DATABASE`). To bring its data over, create a DoltLite database and copy the tables with the `doltlite` CLI (`ATTACH` the old file, then `INSERT INTO ... SELECT`; see the DoltLite page "Using existing SQLite databases"). The CLI ships inside the driver package; `binPath()` from `@dolthub/doltlite` returns its location.
 
-**Copies and backups.** Use the CLI's `.backup` command, which works within one format, or copy the single file while no process has it open. A copy contains any sandboxes that exist at that moment. Deleting a sandbox does not shrink the file: space comes back when you run `dolt_gc` yourself (for example through a standalone `DoltLiteInstance`) while no writer is active.
+**Copies and backups.** Use the CLI's `.backup` command, which works within one format, or copy the single file while no process has it open. A copy contains any sandboxes that exist at that moment. Deleting a sandbox does not shrink the file: space comes back with `compactDatabase(path)` (`dolt_gc`), which needs the file to itself, so run it at startup or in a maintenance window.
 
 **Deleting.** Delete the file yourself when no process has it open. `destroy` and `detachInstance` only delete sandbox *branches*, never files and never source branches.
 
@@ -222,7 +280,7 @@ An app may use only part of a database. Nothing special is needed: attach it, qu
 - **A long merge blocks other writers on that file for its whole run**, and an open reader can delay a writer's `COMMIT` up to the busy timeout. `previewMerge` and `previewSync` never change data but take the same write locks for their length and refuse on a dirty source.
 - **Committer identity.** `new Workspace({ committer: { name, email? } })` is applied to every connection that can write, so commits and merge commits are attributable. Set a distinct committer per agent. Without it DoltLite records `doltlite` and an empty email.
 - After `discard: true`, another workspace parked on the deleted sandbox can still read, but its writes fail naming the missing branch. Two workspaces on one sandbox branch (both `resume`) get refused writes with `database is locked` instead of silent overwrites.
-- The library never runs `dolt_gc`. Deleted sandboxes keep their space until you run it (for example through a standalone `DoltLiteInstance`) while no writer is active.
+- The library runs `dolt_gc` only when you call `compactDatabase(path)`. Deleted sandboxes keep their space until then; it fails, changing nothing, while any other connection has the file open.
 - Do not use SQLite commit hooks to observe branch changes: ref moves (`dolt_commit`, `dolt_branch`, `dolt_tag`, `dolt_checkout`) fire none.
 
 ## Platform notes
@@ -260,6 +318,7 @@ Five short runnable scripts show the flows that are easiest to get wrong. Each e
 | [`04-agent.ts`](examples/ts/04-agent.ts) | [`.mjs`](examples/04-agent.mjs) | Handing a workspace to an agent: `WORKSPACE_AGENT_GUIDE`, `describe()`, the guard refusing escape attempts, reviewing the agent's work before you merge. |
 | [`05-create-database.ts`](examples/ts/05-create-database.ts) | [`.mjs`](examples/05-create-database.mjs) | An app creates its own small databases on first start (create if missing, a bad schema leaving nothing behind) and then works on them through a workspace. |
 | [`realistic/`](examples/realistic/) | (TypeScript only) | A small application: three databases created if missing (one seen only through two queries, yet fully writable through them), two independent object graphs plus a JSON import mapped with the mapper, one safe write-back with an integrity proof. |
+| [`sophisticated/`](examples/sophisticated/) | (TypeScript only) | The same kind of application with a colleague changing the data concurrently: conflicts shown to the user and resolved in the objects, policies, broken rules caught by `validate`, crash and resume, hints, a schema migration, an agent resolver, a staging branch. Built from `GUIDE.md` alone by another model session. |
 
 Build the package first, then run a script with plain `node`. No extra tool is needed, because Node strips the types itself:
 
@@ -271,7 +330,7 @@ node examples/01-quick-tour.mjs                                  # the JavaScrip
 npm run typecheck:examples                                       # strict type check of the TypeScript examples
 ```
 
-The examples are part of the test suite (`test/examples`: type check plus a run of every script on both variants, and `realistic.test.ts` for the application), so they cannot go stale.
+The examples are part of the test suite (`test/examples`: type check plus a run of every script on both variants, plus `realistic.test.ts` and `sophisticated.test.ts` for the applications), so they cannot go stale.
 
 ## Development
 
