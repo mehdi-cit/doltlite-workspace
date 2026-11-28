@@ -207,16 +207,26 @@ Why not a dual build: the library keeps process-wide state (the write mutex, in 
 
 ## Examples
 
-Four short runnable scripts in [`examples/`](examples/) show the flows that are easiest to get wrong. They import the package like your code would, make their own throwaway demo databases, and print what happens. Build first (`npm run build`), then run any of them with plain `node`:
+Four short runnable scripts show the flows that are easiest to get wrong. Each exists twice with the same output: **TypeScript** in [`examples/ts/`](examples/ts/) (strict types, the way your server-side app would use the library) and plain **JavaScript** in [`examples/`](examples/). They import `doltlite-workspace` like your code would, make their own throwaway demo databases, and print what happens.
 
-| Script | Shows |
-|---|---|
-| [`01-quick-tour.mjs`](examples/01-quick-tour.mjs) | Attach two databases, edit, save, diff, preview, merge back, destroy. |
-| [`02-conflict.mjs`](examples/02-conflict.mjs) | A peer changes the same row: the blocked `mergeBack`, the preview with rows, and a row-level resolution (plus where `force` fits). |
-| [`03-crash-recovery.mjs`](examples/03-crash-recovery.mjs) | A process dies mid-work; a new one resumes the same sandbox with `resume: true` and finishes the job. |
-| [`04-agent.mjs`](examples/04-agent.mjs) | Handing a workspace to an agent: `WORKSPACE_AGENT_GUIDE`, `describe()`, the guard refusing escape attempts, reviewing the agent's work before you merge. |
+| TypeScript | JavaScript | Shows |
+|---|---|---|
+| [`01-quick-tour.ts`](examples/ts/01-quick-tour.ts) | [`.mjs`](examples/01-quick-tour.mjs) | Attach two databases, edit, save, diff, preview, merge back, destroy. |
+| [`02-conflict.ts`](examples/ts/02-conflict.ts) | [`.mjs`](examples/02-conflict.mjs) | A peer changes the same row: the blocked `mergeBack`, the preview with rows, and a row-level resolution (plus where `force` fits). |
+| [`03-crash-recovery.ts`](examples/ts/03-crash-recovery.ts) | [`.mjs`](examples/03-crash-recovery.mjs) | A process dies mid-work; a new one resumes the same sandbox with `resume: true` and finishes the job. |
+| [`04-agent.ts`](examples/ts/04-agent.ts) | [`.mjs`](examples/04-agent.mjs) | Handing a workspace to an agent: `WORKSPACE_AGENT_GUIDE`, `describe()`, the guard refusing escape attempts, reviewing the agent's work before you merge. |
 
-The examples are part of the test suite (`test/examples`), so they cannot go stale.
+Build the package first, then run a script with plain `node`. No extra tool is needed, because Node strips the types itself:
+
+```sh
+npm run build
+node examples/ts/01-quick-tour.ts                                # Node 24 and newer
+node --experimental-strip-types examples/ts/01-quick-tour.ts     # Node 22.12 (prints an ExperimentalWarning)
+node examples/01-quick-tour.mjs                                  # the JavaScript version
+npm run typecheck:examples                                       # strict type check of the TypeScript examples
+```
+
+The examples are part of the test suite (`test/examples`: type check plus a run of every script on both variants), so they cannot go stale.
 
 ## Development
 

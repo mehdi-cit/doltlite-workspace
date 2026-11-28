@@ -135,4 +135,4 @@ Every behavior-defining decision D1 to D41 appears above or in an earlier table,
 
 ## Examples
 
-`test/examples/examples.test.ts` builds the package and runs every script in `examples/` (quick tour, conflict, crash recovery, agent), checking their key output on Node 24 and Node 22.12.0. It also checks that every example has expectations, so a new script cannot be added untested.
+`test/examples/examples.test.ts` builds the package and runs every script in `examples/` (JavaScript) and `examples/ts/` (TypeScript: quick tour, conflict, crash recovery, agent), type-checks the TypeScript ones strictly, and checks the key output of both variants on Node 24 and Node 22.12.0. It also checks that every example has expectations, so a new script cannot be added untested.

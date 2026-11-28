@@ -1,5 +1,7 @@
-// The scripts in examples/ are documentation that must keep working: build the package, run each script with plain node
-// (they import "doltlite-workspace" the way a user would) and check the lines that matter.
+// The scripts in examples/ (JavaScript) and examples/ts/ (TypeScript) are documentation that must keep working: build the package,
+// type-check the TypeScript ones, run each script with plain node (they import "doltlite-workspace" the way a user would) and
+// check the lines that matter. The TypeScript scripts run through Node's built-in type stripping (native on Node 24; Node 22.12
+// needs --experimental-strip-types), so no extra tool is needed.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,9 +9,9 @@ import { describe, it, expect, beforeAll } from "../support/t.js";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 
-/** What each example must print. Every non-helper script in examples/ needs an entry (checked below). */
+/** What each example must print, by name without extension. Both variants must print the same lines. */
 const EXPECTED: Record<string, string[]> = {
-  "01-quick-tour.mjs": [
+  "01-quick-tour": [
     "price of product 1 in the sandbox: 1100",
     "saveWork: catalog=succeeded, billing=succeeded",
     "diff catalog: products (modified)",
@@ -17,7 +19,7 @@ const EXPECTED: Record<string, string[]> = {
     "mergeBack: catalog=succeeded, billing=succeeded",
     "done"
   ],
-  "02-conflict.mjs": [
+  "02-conflict": [
     "preview clean: false",
     'conflicts: [{"table":"products","count":1}]',
     "mergeBack blocked: catalog=failed, billing=skipped",
@@ -25,14 +27,14 @@ const EXPECTED: Record<string, string[]> = {
     'source now: [{"id":1,"name":"Anvil","price_cents":1100},{"id":2,"name":"Rope (long)","price_cents":250}]',
     "done"
   ],
-  "03-crash-recovery.mjs": [
+  "03-crash-recovery": [
     "worker exit code: 1",
     "after the crash catalog: unmerged commits = 1, uncommitted tables = none",
     "after the crash billing: unmerged commits = 0, uncommitted tables = invoices",
     "mergeBack: catalog=succeeded, billing=succeeded",
     "done"
   ],
-  "04-agent.mjs": [
+  "04-agent": [
     "agent tried to switch branch: NOT_ALLOWED_IN_WORKSPACE",
     "agent tried to commit directly: NOT_ALLOWED_IN_WORKSPACE",
     "agent tried to open a transaction: TRANSACTION_CONTROL_NOT_ALLOWED",
@@ -45,6 +47,16 @@ const EXPECTED: Record<string, string[]> = {
   ]
 };
 
+const nodeMajor = Number(process.versions.node.split(".")[0]);
+const stripFlags = nodeMajor >= 24 ? [] : ["--experimental-strip-types"];
+const VARIANTS = [
+  { dir: "examples", ext: ".mjs", flags: [] as string[] },
+  { dir: "examples/ts", ext: ".ts", flags: stripFlags }
+];
+/** Drop Node's own warning lines (type stripping, require of ESM) from stderr. */
+const toLines = (text: string) => text.split(/\r?\n/);
+const withoutNodeWarnings = (stderr: string) => toLines(stderr).filter((l) => l.trim() !== "" && !l.includes("(node:") && !l.includes("--trace-warnings")).join("\n");
+
 beforeAll(() => {
   // the examples run against the built package, exactly as a consumer would
   const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
@@ -53,18 +65,29 @@ beforeAll(() => {
 });
 
 describe("examples/", () => {
-  it("every example script has expectations here, and every expectation has a script", () => {
-    const scripts = fs.readdirSync(path.join(root, "examples")).filter((f) => f.endsWith(".mjs") && !f.startsWith("_")).sort();
-    expect(scripts).toEqual(Object.keys(EXPECTED).sort());
+  it("every example script has expectations here, in both variants, and every expectation has a script", () => {
+    for (const { dir, ext } of VARIANTS) {
+      const scripts = fs.readdirSync(path.join(root, dir)).filter((f) => f.endsWith(ext) && !f.startsWith("_")).map((f) => f.slice(0, -ext.length)).sort();
+      expect(scripts).toEqual(Object.keys(EXPECTED).sort());
+    }
   });
 
-  for (const [script, lines] of Object.entries(EXPECTED)) {
-    it(`${script} runs and prints what the README says`, () => {
-      const r = spawnSync(process.execPath, [path.join("examples", script)], { cwd: root, encoding: "utf8" });
-      expect(r.stderr.replace(/\(node:\d+\)[^\n]*\n?/g, "").trim()).toBe(""); // no errors (Node's ExperimentalWarning lines aside)
-      expect(r.status).toBe(0);
-      const out = r.stdout.split(/\r?\n/);
-      for (const line of lines) expect(out).toContain(line);
-    });
+  it("the TypeScript examples type-check against the built package (strict mode, as the library itself)", () => {
+    const tsc = path.join(root, "node_modules", "typescript", "bin", "tsc");
+    const r = spawnSync(process.execPath, [tsc, "-p", path.join("examples", "tsconfig.json")], { cwd: root, encoding: "utf8" });
+    expect(`${r.stdout}${r.stderr}`.trim()).toBe("");
+    expect(r.status).toBe(0);
+  });
+
+  for (const { dir, ext, flags } of VARIANTS) {
+    for (const [name, lines] of Object.entries(EXPECTED)) {
+      it(`${dir}/${name}${ext} runs and prints what the README says`, () => {
+        const r = spawnSync(process.execPath, [...flags, path.join(dir, `${name}${ext}`)], { cwd: root, encoding: "utf8" });
+        expect(withoutNodeWarnings(r.stderr)).toBe(""); // no errors, Node's own warnings aside
+        expect(r.status).toBe(0);
+        const out = toLines(r.stdout);
+        for (const line of lines) expect(out).toContain(line);
+      });
+    }
   }
 });
