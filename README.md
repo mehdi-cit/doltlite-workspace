@@ -58,8 +58,8 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `getInstance(id)` | The `DoltLiteInstance` of one attached file. |
 | `queryInstance(id, sql, params?)` | Read-only, exactly one statement. |
 | `executeInstance(id, sql, params?)` | Write; one call is one atomic unit. Returns `{ changes, lastInsertRowid, rows? }`. |
-| `describe()`, `listInstances()`, `status()` | Live facts: branches, uncommitted changes, unmerged commits, behind-source count, dirty source. |
-| `diff(options?)`, `log(options?)` | What each sandbox changed relative to its source; the sandbox's own commits. |
+| `describe()`, `listInstances()`, `status()` | Live facts (each instance has `instanceId`, the same value as `id`): branches, uncommitted changes, unmerged commits, behind-source count, dirty source. |
+| `diff(options?)`, `log(options?)` | What each sandbox changed relative to its source; the sandbox's own commits (`commits` is `LogCommit[]`: `commit_hash`, `committer`, `email`, `date`, `message`). |
 | `saveWork(message)` | Commit every sandbox (best effort, safe to repeat). |
 | `previewSync()` / `syncFromSource(options?)` | Pull the source's committed changes into the sandboxes, all or nothing. |
 | `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch, all or nothing. `mergeBack({ validate })` runs your own rules on the merged data, with every file locked, before anything is committed. |
@@ -165,7 +165,7 @@ The library stores nothing about your workspace. **Persist your own workspace co
 
 ## Errors
 
-Single-instance calls rethrow the **native DoltLite error unchanged** with two properties added: `instanceId` and `retryable`. Multi-instance calls throw one `WorkspaceOperationError` (`operation`, `outcomes`, and `reports` for merges). Messages from DoltLite are never rewritten.
+Single-instance calls rethrow the **native DoltLite error unchanged** with two properties added: `instanceId` and `retryable`. Multi-instance calls throw one `WorkspaceOperationError` (`operation`, `outcomes`, `reports` for merges, `partial`, and `problems`). `partial` is true when some instances finished and others failed: keep the sandboxes and call the same operation again. `problems` holds the strings returned by a `mergeBack({ validate })` hook (empty otherwise). Messages from DoltLite are never rewritten.
 
 **What `retryable` means.** The database was busy (`SQLITE_BUSY`, `SQLITE_BUSY_SNAPSHOT`, or the "branch HEAD changed" message). The library has already rolled the transaction back, and it has already retried at safe points for `busyTimeoutMs` (default 5000 ms, with a short native wait so the event loop is never blocked for long). So a retryable error means: **start the whole call again**, never a single statement.
 
@@ -236,7 +236,7 @@ An app may use only part of a database. Nothing special is needed: attach it, qu
 
 ## Mapper (optional module)
 
-`import { defineMapping, compose, diff, merge, order, toSql } from "doltlite-workspace/mapper"` is a generic, two-way mapper between rows and arbitrary TypeScript objects (classes, `Map`, `Set`, value objects, cycles), written to stand on its own: it knows nothing of DoltLite or this library's other parts. `compose` builds your objects from rows (queries, a subset, another database, JSON) and `diff` turns the edited objects back into a neutral **change set** (inserts, updates with only the changed columns, deletes) that you can `merge` with others, `order` safely and optionally turn into parameterized SQL with `toSql` to run in a workspace sandbox. See [`src/mapper/README.md`](src/mapper/README.md) and the realistic example below.
+`import { defineMapping, compose, diff, merge, order, toSql } from "doltlite-workspace/mapper"` is a generic, two-way mapper between rows and arbitrary TypeScript objects (classes, `Map`, `Set`, value objects, cycles), written to stand on its own: it knows nothing of DoltLite or this library's other parts. `compose` builds your objects from rows (queries, a subset, another database, JSON) and returns `roots`, `snapshot`, `lookup(entity, key)` (the object for any composed entity, including references no object points at) and `objectsOf(entity)`. `diff` turns the edited objects back into a neutral **change set** (inserts, updates with only the changed columns, deletes) that you can `merge` with others, `order` safely and optionally turn into parameterized SQL with `toSql` to run in a workspace sandbox. `merge` throws `ChangeSetConflictError` (with `db`, `table` and `key`) when change sets contradict each other. See [`src/mapper/README.md`](src/mapper/README.md) and the realistic example below.
 
 ## Using the package from CommonJS and TypeScript
 

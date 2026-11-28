@@ -81,12 +81,12 @@ export function editProcurement(g: Graphs, gadget: Item): void {
   need(g.suppliers.get("sup-0002"), "sup-0002").rate("A");
   need(g.suppliers.get("sup-0005"), "sup-0005").moveTo("south");
 
-  need(g.orders.get(1), "P-1").addLine(need(g.items.get(25), "item 25"), 2, Money.cents(2500));
+  need(g.orders.get(1), "P-1").addLine(need(g.a.lookup<Item>("item", { id: 25 }), "item 25"), 2, Money.cents(2500));
   const pb = need(g.orders.get(3), "P-B");
   need(pb.lines.find((l) => l.lineNo === 2), "P-B line 2").qty = 60;
 
   const p7 = need(g.orders.get(7), "P-7");
   for (const s of g.a.roots.supplier) for (const [k, o] of s.orders) if (o === p7) s.orders.delete(k);   // delete it with its lines
 
-  need(need(g.orders.get(2), "P-2").lines.find((l) => l.lineNo === 1), "P-2 line 1").item = need(g.items.get(30), "item 30");
+  need(need(g.orders.get(2), "P-2").lines.find((l) => l.lineNo === 1), "P-2 line 1").item = need(g.a.lookup<Item>("item", { id: 30 }), "item 30");
 }

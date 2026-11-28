@@ -369,7 +369,7 @@ describe("sophisticated example, milestone 2", () => {
       expectAllChecksOk(result);   // includes the exact bigint, the BLOB bytes and the complete warehouse list
       const text = lines.join("\n");
       expect(text).toContain("REFUSED second price feed");
-      expect(text).toMatch(/"items" \{"id":10\}/);
+      expect(text).toMatch(/"inventory.items" \{"id":10\}/);
       expect(await query(filesIn(dir).inventory, "SELECT unit_cost_cents AS c FROM items WHERE id = 10")).toEqual([{ c: 1075 }]);   // the refused feed wrote nothing
       expect((await query(filesIn(dir).inventory, "SELECT id FROM warehouses ORDER BY id")).map((r) => r.id)).toEqual(["wh-east", "wh-north", "wh-south", "wh-west"]);
       // the audit file: JSON-safe, and read back with deserializeChangeSet

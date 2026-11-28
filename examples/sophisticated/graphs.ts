@@ -10,7 +10,7 @@ import { T } from "./tables.ts";
 
 export interface Graphs {
   rows: Snapshotted;
-  a: { roots: { supplier: Supplier[] }; snapshot: Snapshot };
+  a: { roots: { supplier: Supplier[] }; snapshot: Snapshot; lookup: <V>(entity: string, key: Record<string, unknown>) => V | undefined };
   b: { roots: { item: Item[]; tag: Tag[]; warehouse: Warehouse[] }; snapshot: Snapshot };
   /** own indexes: compose returns roots only */
   items: Map<number, Item>;
@@ -60,7 +60,7 @@ export interface Extras {
 export interface Refused { what: string; table: unknown; key: unknown }
 export interface ChangeParts { b: ChangeSet; imported: ChangeSet; a: ChangeSet; list: ChangeSet; all: ChangeSet; refused: Refused[] }
 
-/** diff graph B first (new items get their ids), then the import, then graph A (its lines point at B's new Item objects). */
+/** diff graph B first (new items get their ids), then the import, then graph A (its new line points at B's new Item object). */
 export function changesOf(g: Graphs, extras: Extras = {}): ChangeParts {
   const b = diff(stockMapping, g.b.snapshot, g.b.roots);
   const itemTargets: RowTarget[] = g.rows.itemRows.map((r) => ({ target: T.items, key: { id: r.id }, row: r }));
@@ -81,7 +81,7 @@ export function changesOf(g: Graphs, extras: Extras = {}): ChangeParts {
       all = merge([all, second]);
     } catch (error) {
       if (!(error instanceof ChangeSetConflictError)) throw error;
-      refused.push({ what: "second price feed", table: error.table, key: error.key });   // refuse that feed; the rest continues
+      refused.push({ what: "second price feed", table: `${error.db}.${error.table}`, key: error.key });   // refuse that feed; the rest continues
     }
   }
   return { b, imported, a, list, all, refused };

@@ -75,3 +75,10 @@ Sources used: `GUIDE.md` and `sophisticated-example-plan.md` only. Nothing in `s
 
 ## Reading rules
 Followed. One command, `ls test/examples 2>/dev/null | head -0`, listed a directory outside the allowed list but its output was discarded by `head -0` and I saw nothing from it (no file name entered the session). Nothing else outside the allowed list was opened, listed, searched or grepped. The harness's own context message showed `git status` names (`design/`, `.serena/`, `PROMPT.md`); none of those were opened.
+
+## Resolved since
+- G2: `compose` now returns `lookup(entity, key)` and `objectsOf(entity)`; the example reaches items 25 and 30 with `g.a.lookup("item", { id })`.
+- G3: `ChangeSetConflictError` now has `db` besides `table` and `key`; the example prints `db.table`.
+- G4: `InstanceInfo` has `instanceId` (same value as `id`) and `InstanceLog.commits` is typed `LogCommit[]`.
+- G5, G6, G8: addressed in `GUIDE.md`.
+- P1, P2, P3: addressed in the plan (commit 5f3ae1e).

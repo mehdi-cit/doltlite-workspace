@@ -28,7 +28,8 @@ is saved and previewMerge reports clean: true, tell the developer it is ready to
 ## Reading the situation
 - describe() returns the sandbox name, the prefix and the status of every instance in one
   call. Start here.
-- listInstances() lists id, file path, sandbox branch and source branch.
+- listInstances() lists id (also as instanceId), sandbox branch and source branch (and the file
+  path, except in an agent view).
 - status() shows, per instance: uncommitted (your unsaved changes), unmergedCommits (saved
   work not yet merged), behindSource (changes on the source that your sandbox lacks),
   sourceDirty (someone has unsaved edits on the source) and ignoredChanges (content in
