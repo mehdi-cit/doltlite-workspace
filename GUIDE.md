@@ -159,7 +159,7 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 | `describe()` | Sandbox name, prefix and the status of every instance. | `Promise<WorkspaceDescription>` |
 | `listInstances()` | `{ id, filePath, sandboxBranch, sourceBranch }` per instance. | `Promise<InstanceInfo[]>` |
 | `status()` | Per instance: `uncommitted` tables, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`. | `Promise<InstanceStatus[]>` |
-| `diff({ instanceId?, tables?, includeRows?, includeUncommitted?, limit?, offset?, format? })` | What each sandbox changed relative to its source (`format: "patch"` gives SQL patches). Not the mapper's `diff` (section 8). | `Promise<InstanceDiff[]>` |
+| `diff({ instanceId?, tables?, includeRows?, includeUncommitted?, limit?, offset?, format? })` | What each sandbox changed since it was copied from its source (changes others made to the source meanwhile are not listed) (`format: "patch"` gives SQL patches). Not the mapper's `diff` (section 8). | `Promise<InstanceDiff[]>` |
 | `log({ instanceId?, limit? })` | The sandbox's own commits. | `Promise<InstanceLog[]>` |
 | `saveWork(message)` | Commit every sandbox (skips an unchanged one; safe to repeat). | `Promise<InstanceOutcome[]>` |
 | `previewSync({ includeRows?, rowLimit? })` / `syncFromSource({ force?, resolutions? })` | Pull the source's committed changes into the sandboxes, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
@@ -167,19 +167,49 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 | `agentView()` *(sync)* | A narrowed object to hand to an agent or untrusted code (section 13). | `AgentWorkspace` |
 | `getInstance(id)` *(sync)* | The `DoltLiteInstance` of one attached file. Its `query`/`execute` behave exactly like `queryInstance`/`executeInstance` (guarded); version-control methods on it are refused and `close()` throws `INVALID_ARGUMENT` (end it with `detachInstance`). You rarely need it. | `DoltLiteInstance` |
 
+Result shapes (all plain JSON):
+
+- `ExecuteResult`: `{ changes, lastInsertRowid, rows? }` (`rows` when the statement returns rows, for example `RETURNING`).
+- `InstanceInfo`: `{ id, filePath, sandboxBranch, sourceBranch }`. `InstanceStatus` adds `uncommitted: { table_name, staged, status: "new table" | "modified" | "deleted" }[]`, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`. `WorkspaceDescription`: `{ sandboxBranch, sandboxPrefix, instances: InstanceStatus[] }`.
+- `InstanceDiff`: `{ instanceId, tables: [{ name, diffType, primaryKeyChanged?, uncommitted?, stat?, rows?, patch? }] }`. `stat` counts rows and cells (`rows_added`, `rows_deleted`, `rows_modified`, …). With `includeRows`, each row has `from_<col>` and `to_<col>` per column plus `diff_type` (`added`, `modified`, `removed`; the missing side is `null`). With `format: "patch"`, `patch` is a list of SQL statements (`UPDATE "p" SET "name"='z' WHERE "id"=1;`). Only changed tables are listed.
+- `InstanceLog`: `{ instanceId, commits: [{ commit_hash, committer, email, date, message }] }`, newest first, the sandbox's own commits only.
+- `InstanceOutcome` of `saveWork` for an unchanged sandbox: `{ status: "skipped", detail: "nothing to commit" }`.
+
 `MergePreview` is `{ clean: boolean, instances: ConflictReport[] }`. A `ConflictReport` has `instanceId`, `sourceBranch`, `sandboxBranch`, `sourceDirty`, `dataConflicts: { table, count, rows? }[]`, `schemaConflicts: { table, description }[]` and `constraintViolations: { table, count }[]`. An `InstanceOutcome` is `{ instanceId, status: "succeeded" | "failed" | "skipped", detail?, commitHash?, error?: { message, retryable } }`. Everything the library builds itself is plain JSON.
 
 ### Other exports of `doltlite-workspace`
 
 - `createDatabase(path, { schema?, commitMessage?, committer? })`: creates a new database file and returns its **canonical path** (section 12).
 - `listSandboxes(path, { sourceBranch?, prefix? })`, `deleteSandboxes(path, names, { sourceBranch?, prefix?, force? })`, `compactDatabase(path)`: housekeeping (section 12).
-- `new DoltLiteInstance(path, adapter, { branch? })` with `doltliteAdapter`: a **standalone, unguarded** connection to one file, for your own tooling (reading a real branch, verifying). It has `query`, `execute` and `close`, plus version-control helpers.
+- `new DoltLiteInstance(path, adapter, options?)` with `doltliteAdapter`: a **standalone, unguarded** connection to one file, for your own tooling (reading a real branch, verifying, simulating a colleague in tests). See the table below.
 - `LibraryError` (has `code`), `WorkspaceOperationError` (has `operation`, `outcomes`, `reports`, `partial`, `problems`), `toJsonValue(value)`, `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`, `WORKSPACE_AGENT_GUIDE`.
 - Types: `WorkspaceOptions`, `MergeBackOptions`, `MergeValidationView`, `MergeValidator`, `ResolutionPlan`, `MergePreview`, `ConflictReport`, `InstanceOutcome`, `AgentWorkspace`, and the others named in the tables above.
 
+### Standalone `DoltLiteInstance` (your own tooling, no sandbox, no guard)
+
+```ts
+import { DoltLiteInstance, doltliteAdapter } from "doltlite-workspace";
+const db = new DoltLiteInstance("./data/crm.db", doltliteAdapter, { branch: "main", committer: { name: "Tool", email: "tool@example.invalid" } });
+```
+
+| Option / method | Meaning |
+|---|---|
+| `branch` | The branch this connection works on (default: the database's default branch, normally `main`). |
+| `committer` | `{ name, email? }` recorded by `commit()`. Without it history says `doltlite`. |
+| `busyTimeoutMs` | As for a workspace (default 5000). |
+| `query(sql, params?)` / `execute(sql, params?)` | As in a workspace, but **unguarded**: `dolt_*` functions are allowed (`SELECT dolt_commit('-Am', ?, '--author', 'Name <mail>')` works). |
+| `add(pathspec?)` | Stage changes (no argument: everything). |
+| `commit(message)` | Commit what is staged on this connection's branch; returns the commit hash. Call `add()` first. |
+| `branch(name, startPoint?)` / `checkout(name)` / `currentBranch()` | Create a branch, switch this connection to another branch, read the current one. |
+| `merge(branch)` | Merge a branch into the current one. On success it is committed at once (a fast-forward when possible) and returns `{ success: true }`; on conflict it rolls back and returns `{ success: false, conflicts }`. |
+| `status()` | Uncommitted changes on this connection's branch (`[]` when clean). Uncommitted changes are stored in the file: they survive `close()` and the death of the process, and any later connection on that branch sees them (and can `add()` + `commit()` them). That is how a crashed writer leaves a source branch dirty. |
+| `close()` | Always call it (in `finally`); on Windows an open file cannot be deleted. |
+
+It writes **real branches directly**: use it for maintenance, verification and tests, never for application work (that is what a workspace is for), and never hand it to untrusted code.
+
 ### Choosing the source branch
 
-In strict order: `attachInstance(…, { sourceBranch })`, then `attachInstance(…, { config: { defaultSourceBranch } })`, then `new Workspace({ defaultSourceBranch })`. If none gives a name: `NO_SOURCE_BRANCH`. A branch that does not exist: `SOURCE_BRANCH_MISSING`. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
+A source branch other than `main` (a `staging` branch that a person promotes later) must exist first; create it with a standalone connection: `await db.branch("staging")` (from `main`'s tip; `db.branch("staging", "main")` names the start point). Resolution order, strict: `attachInstance(…, { sourceBranch })`, then `attachInstance(…, { config: { defaultSourceBranch } })`, then `new Workspace({ defaultSourceBranch })`. If none gives a name: `NO_SOURCE_BRANCH`. A branch that does not exist: `SOURCE_BRANCH_MISSING`. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
 
 ---
 
@@ -192,7 +222,7 @@ In strict order: `attachInstance(…, { sourceBranch })`, then `attachInstance(�
 - **Always pass values as `params`**, never build SQL from data. DDL is ordinary SQL too (`CREATE TABLE`, `CREATE VIEW`, `ALTER`): in a sandbox it is saved and merged like data.
 - **Parallel calls are safe.** `Promise.all` over calls on one workspace works: calls on one database are queued, and writers to one file are serialized. Await every call before `destroy`.
 - **After `mergeBack` the workspace stays usable.** The sandbox still exists; keep working and call `saveWork` and `mergeBack` again. `status()` then shows `behindSource > 0` (the merge commit is on the source only), which is harmless; `syncFromSource()` brings it in if you want a clean picture.
-- **Values:** results use `number`, `string`, `null`, `Uint8Array` (BLOBs) and `bigint` only for integers outside the safe range. `lastInsertRowid` is a number, or a decimal string if out of range. Everything the library builds (outcomes, reports, status, diffs) is JSON-safe; `toJsonValue(rows)` applies the same encoding (bigint to decimal string, BLOB to `{ "$base64": "…" }`).
+- **Values:** results use `number`, `string`, `null`, `Uint8Array` (BLOBs; in Node a `Buffer`, which is a `Uint8Array`) and `bigint` only for integers outside the safe range (`9007199254740993n`; pass a `bigint` parameter to write one exactly). `lastInsertRowid` is a number, or a decimal string if out of range. Everything the library builds (outcomes, reports, status, diffs) is JSON-safe; `toJsonValue(rows)` applies the same encoding (bigint to decimal string, BLOB to `{ "$base64": "…" }`).
 - **What the guard refuses** (`NOT_ALLOWED_IN_WORKSPACE`):
   - `dolt_*` functions other than the read-only allowlist `dolt_hashof`, `dolt_hashof_table`, `dolt_hashof_index`, `dolt_hashof_db`, `dolt_hashof_catalog`, `dolt_merge_base`, `dolt_version`;
   - writes to `dolt_nonlocal_tables` and to the per-table `dolt_workspace_<table>`, `dolt_conflicts_<table>` and `dolt_constraint_violations_<table>` tables;
@@ -208,7 +238,7 @@ In strict order: `attachInstance(…, { sourceBranch })`, then `attachInstance(�
 The normal sequence:
 
 1. **`saveWork(message)`**: commits every sandbox. Tables matched by the database's `dolt_ignore` are never committed.
-2. *(optional)* **`previewSync()` then `syncFromSource()`**: bring other people's committed work into your sandbox first. The sandbox must be saved (`UNSAVED_WORK`).
+2. *(optional)* **`previewSync()` then `syncFromSource()`**: bring other people's committed work into your sandbox first. The sandbox must be saved (`UNSAVED_WORK`). A dirty source does not stop a sync (only committed work is brought in); it stops `previewMerge` and `mergeBack`.
 3. *(optional)* **`previewMerge({ includeRows?, rowLimit? })`**: what `mergeBack` would do, changing nothing. Use it in review flows; automated flows can call `mergeBack` directly and catch its error, since it runs the same checks.
 4. **`mergeBack({ force?, resolutions?, validate? })`**: locks every file, checks every instance, prepares each merge in an open transaction, runs your `validate` hook on the merged data, and only if every instance is clean commits them one after the other. Any conflict, schema conflict, constraint violation or validation problem rolls back all of them and throws `WorkspaceOperationError`; nothing is committed anywhere. **`mergeBack` never deletes the sandboxes.**
 5. **`destroy()`** when done.
@@ -217,9 +247,25 @@ Every successful `saveWork` adds a commit to the sandbox and every `mergeBack` a
 
 **Refusals throw; they are not a preview result.** `previewMerge` and `mergeBack` throw `LibraryError` with `UNSAVED_WORK` (a sandbox has uncommitted changes: call `saveWork`) or `SOURCE_DIRTY` (someone left uncommitted changes on a source branch; the merge would silently include their unfinished work, so they must commit or discard it first). Both name the instances. Previews take the same write locks as the real call for their length, so do not call them in a loop.
 
-**Seeing conflicting rows.** `previewMerge({ includeRows: true, rowLimit: 20 })` adds up to `rowLimit` rows per conflicting table to `dataConflicts[].rows`. Each row has, per column `c`, `base_c` (the common ancestor), `our_c`, `their_c`, plus `our_diff_type` and `their_diff_type` (`added`, `modified`, `removed`). **In a merge-back preview, `our_*` is the source branch and `their_*` is your sandbox; in a sync preview it is the reverse.** You never need to translate this yourself when resolving: resolutions always say `"sandbox"` or `"source"`.
+**What counts as a conflict.** DoltLite merges **cell by cell** (one column of one row), comparing both sides with their common ancestor:
 
-**Resolving conflicts.** Pass a plan:
+| Your sandbox | The source (a peer, since you started) | Result |
+|---|---|---|
+| changed column A of a row | changed column B of the same row | **clean**: the merged row has both changes |
+| changed a column to X | changed the same column to X | clean |
+| changed a column to X | changed the same column to Y | **data conflict** on that row |
+| changed (or deleted) a row | deleted (or changed) the same row | **data conflict** (one side `removed`) |
+| deleted a row | deleted the same row | clean |
+| inserted a row with key K | inserted a row with key K and different values | **data conflict** (both sides `added`) |
+| inserted a row | inserted the identical row (same key, same values) | clean |
+| inserted a row | inserted a different row, and together they break a `UNIQUE` (or other) constraint | **constraint violation** (`constraintViolations`, no rows; see 7.9) |
+| changed the schema of a table | changed it differently | **schema conflict** (`schemaConflicts`; cannot be resolved by a plan) |
+
+A conflict blocks the whole `mergeBack` (every database), so nothing lands until it is resolved. Rules **between** rows or databases that no single cell shows (an order pointing to a customer a peer deleted) are not conflicts for DoltLite at all: that is what `validate` is for (below).
+
+**Seeing conflicting rows.** `previewMerge({ includeRows: true, rowLimit: 20 })` adds up to `rowLimit` rows (default 100) per conflicting table to `dataConflicts[].rows`; compare `rows.length` with `count` to know whether you saw them all. The `reports` of a refused `mergeBack` have counts only: call `previewMerge({ includeRows: true })` to get the rows. Each row has, per column `c`, `base_c` (the common ancestor), `our_c`, `their_c`, plus `our_diff_type` and `their_diff_type` (`added`, `modified`, `removed`), plus two bookkeeping columns you can ignore (`from_root_ish`, `dolt_conflict_id`). A side that `removed` the row has `null` in all its columns; when both sides `added` it, every `base_c` is `null`. Values are JSON-encoded like everything else (section 5). **In a merge-back preview, `our_*` is the source branch and `their_*` is your sandbox; in a sync preview it is the reverse.** Resolutions always say `"sandbox"` or `"source"`, and the `readConflicts` helper in 7.9 turns rows into orientation-free records.
+
+**Resolving conflicts with a plan.** Pass a plan when "this side wins" is the right answer:
 
 ```ts
 await ws.mergeBack({
@@ -235,7 +281,9 @@ await ws.mergeBack({
 });
 ```
 
-Rows not named follow their table's choice, then the instance `default`, then `force`. Row-level resolution writes the real table, so its triggers fire. `force: true` makes the sandbox win on conflicting tables and rows **only** (non-conflicting changes on the source are kept); it cannot fix schema conflicts, a changed primary key or constraint violations.
+Rows not named follow their table's choice, then the instance `default`, then `force`. Row-level resolution writes the real table, so its triggers fire. `force: true` makes the sandbox win on conflicting tables and rows **only** (non-conflicting changes on the source are kept); it cannot fix schema conflicts, a changed primary key or constraint violations. `syncFromSource` takes the same `resolutions` (and `force`), with the same meaning of `"sandbox"` and `"source"`.
+
+**A plan picks whole rows.** Taking `"sandbox"` for a conflicting row writes your entire version of that row, so a change the peer made to **another column of the same row** is lost (and taking `"source"` drops your other columns of that row). Example: you set a price, the peer set the same price differently *and* renamed the product; `take: "sandbox"` keeps your price and silently reverts the name. When columns matter, or the answer is neither side (a third value, a re-numbered key, a merged record), resolve in your own objects instead: 7.9.
 
 **Your own rules, checked at the last moment: `validate`.** `mergeBack({ validate })` calls your function after every instance is prepared and before anything is committed, while every file is still locked. It reads each database **as it will be after the merge** through `view.query(instanceId, sql, params?)` (one read-only, guarded statement per call). Return a list of problems (or throw) and every instance is rolled back:
 
@@ -376,10 +424,11 @@ async function runJob(job: Job, work: (ws: Workspace) => Promise<void>, save: (j
 - Make `work` idempotent: write absolute values (`UPDATE … SET qty = 5`), use `INSERT … ON CONFLICT DO UPDATE` or check-then-insert, or start from a clean sandbox (if the job is still `started`, `destroy({ discard: true })` the resumed sandbox first and re-attach fresh, so the work never runs twice on top of itself).
 - `mergeBack` and `syncFromSource` are idempotent: already-merged files are reported as `skipped`.
 - A missing sandbox for a job in state `merged` means it was already destroyed: just mark the job `done`.
+- A job that **asks questions** (conflict decisions, approvals, 7.9) stores every answer in the job record as soon as it has it (they are JSON), together with the state it reached ("constraints fixed", "conflicts resolved and saved"). A resumed job reuses the stored answers instead of asking again; its saved work is already in the resumed sandbox, so it continues with the next merge attempt. A change set you persisted (`serializeChangeSet`) can be kept in the same record as the audit trail.
 
 ### 7.5 Keeping up with others: sync first
 
-If other processes or people merge into the same source while you work, call `previewSync()` then `syncFromSource()` (after `saveWork`) to bring their committed work into your sandbox, so conflicts surface early and on your terms.
+If other processes or people merge into the same source while you work, call `previewSync()` then `syncFromSource()` (after `saveWork`) to bring their committed work into your sandbox, so conflicts surface early and on your terms. A sync with conflicts is refused like a merge (nothing changes) unless you pass `resolutions` or `force`; 7.9 shows how to resolve them in your objects. After a sync, re-read before you diff objects again.
 
 ### 7.6 Several writers
 
@@ -409,6 +458,194 @@ for (const file of Object.values(files)) {
 - `listSandboxes` cannot tell whether another process still uses a sandbox. Decide with your own records; deleting a live sandbox makes that workspace's next write fail. Note that `latestCommitDate` of a sandbox that never saved anything is the date of the source commit it was copied from, not the sandbox's age.
 - `deleteSandboxes` only accepts names that start with the prefix, so your own branches are never touched.
 - `compactDatabase` **fails while any other connection has the file open** (in this or another process): run it when nothing else is attached. It changes nothing when it fails.
+
+### 7.9 Conflicts resolved in your own objects, then merged cleanly
+
+When a peer changed the same data, a plan (section 6) can only say "this side wins" for whole rows. Applications usually need more: show the conflict to a person or an LLM, keep my price but their name, pick a third value, re-number a new record, merge two duplicates. The recipe below does that in your domain objects and ends with a `mergeBack` that is **clean**, so no plan is needed at all.
+
+**The idea (a rebase):**
+
+1. `mergeBack` (or `previewMerge`) says there are conflicts. Read the conflicting rows with `previewMerge({ includeRows: true })` and turn them into orientation-free records (`readConflicts`, below).
+2. Present them and collect a **decision** per conflict (a console prompt, a review screen, an LLM, a rule). The records are plain JSON.
+3. `syncFromSource({ resolutions: { <every instance>: { default: "source" } } })`: the sandbox now holds the source's current data, plus all your work that did not conflict, plus the **source's** version of each conflicting row.
+4. **Re-read** the sandbox and build **fresh** objects and a fresh snapshot (your old objects and snapshot describe the state before the sync; diffing them now would revert the peer's other changes).
+5. Apply each decision to the fresh objects with your own domain code.
+6. Write the difference (the mapper's `diff` → `order` → `toSql`, or your own SQL), `saveWork`, and `mergeBack` again. Because the sandbox now contains everything on the source, this merge is clean, unless someone changed the source **again** in between: then loop (with a limit).
+
+**Reading conflicts.** A small helper (plain code, copy it) that hides `our_`/`their_`:
+
+```ts
+import { Workspace, WorkspaceOperationError, type MergePreview } from "doltlite-workspace";
+
+type RowChange = "added" | "modified" | "removed";
+export interface ColumnConflict { column: string; base: unknown; sandbox: unknown; source: unknown; conflicting: boolean }
+export interface RowConflict {
+  instanceId: string;
+  table: string;
+  key: Record<string, unknown>;              // primary-key values of the row
+  base: Record<string, unknown> | null;      // the common ancestor (null: the row did not exist)
+  sandbox: Record<string, unknown> | null;   // your version (null: you deleted it)
+  source: Record<string, unknown> | null;    // the source's version (null: deleted there)
+  sandboxChange: RowChange;
+  sourceChange: RowChange;
+  columns: ColumnConflict[];                 // only the columns that differ between any two versions
+}
+
+export const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** `direction`: "merge" for a previewMerge, "sync" for a previewSync. `keyColumns` names each table's primary key. */
+export function readConflicts(preview: MergePreview, direction: "merge" | "sync", keyColumns: (instanceId: string, table: string) => readonly string[]): RowConflict[] {
+  const sandboxSide = direction === "merge" ? "their" : "our";
+  const sourceSide = direction === "merge" ? "our" : "their";
+  const out: RowConflict[] = [];
+  for (const report of preview.instances) {
+    for (const t of report.dataConflicts) {
+      const rows = (t.rows ?? []) as Record<string, unknown>[];
+      if (rows.length < t.count) throw new Error(`${report.instanceId}.${t.table}: ${t.count} conflicting rows but only ${rows.length} read; raise rowLimit`);
+      for (const r of rows) {
+        const cols = Object.keys(r).filter((k) => k.startsWith("base_")).map((k) => k.slice("base_".length));
+        const version = (side: string, gone: boolean): Record<string, unknown> | null =>
+          gone ? null : Object.fromEntries(cols.map((c) => [c, r[`${side}_${c}`]]));
+        const sandboxChange = r[`${sandboxSide}_diff_type`] as RowChange;
+        const sourceChange = r[`${sourceSide}_diff_type`] as RowChange;
+        const base = version("base", sandboxChange === "added" && sourceChange === "added");
+        const sandbox = version(sandboxSide, sandboxChange === "removed");
+        const source = version(sourceSide, sourceChange === "removed");
+        const some = (sandbox ?? source ?? base) as Record<string, unknown>;
+        const key = Object.fromEntries(keyColumns(report.instanceId, t.table).map((c) => [c, some[c]]));
+        const columns = cols
+          .map((c) => ({ column: c, base: base?.[c] ?? null, sandbox: sandbox?.[c] ?? null, source: source?.[c] ?? null }))
+          .filter((x) => !(sameValue(x.base, x.sandbox) && sameValue(x.base, x.source)))
+          .map((x) => ({ ...x, conflicting: sandbox !== null && source !== null && !sameValue(x.sandbox, x.base) && !sameValue(x.source, x.base) && !sameValue(x.sandbox, x.source) }));
+        out.push({ instanceId: report.instanceId, table: t.table, key, base, sandbox, source, sandboxChange, sourceChange, columns });
+      }
+    }
+  }
+  return out;
+}
+```
+
+Values in a `RowConflict` are **JSON-encoded** like every preview row (a big integer is a decimal string, a BLOB `{ "$base64": … }`): decode them (`BigInt(s)`, `Buffer.from(b64, "base64")`) in your `setColumn` for such columns. A record with `conflicting: true` columns is "both changed the same cell"; `sandbox === null` or `source === null` is "one side deleted, the other changed"; `sandboxChange === "added" && sourceChange === "added"` is "both created the same key". Columns where only one side changed are listed too (with `conflicting: false`): the source's version keeps the source's ones, and **yours must be re-applied** if you keep your side, because step 3 replaced the whole row.
+
+**The loop**, here with the products of the first mapping in 8.C (`Product`, `Money`, the `catalog` mapping; any domain works the same way):
+
+```ts
+import { compose, diff, order, toSql } from "doltlite-workspace/mapper";
+
+export type Decision = { take: "mine" } | { take: "theirs" } | { take: "values"; values: Record<string, unknown> };
+export type Decide = (conflicts: RowConflict[]) => Promise<Decision[]>;   // one decision per conflict, same order
+
+const blockedByConflicts = (e: unknown): e is WorkspaceOperationError =>
+  e instanceof WorkspaceOperationError && !e.partial && e.problems.length === 0 && e.reports.some((r) => r.dataConflicts.length > 0);
+
+/** Your domain code: one column of the products table -> the object. */
+function setColumn(p: Product, column: string, value: unknown): void {
+  if (column === "name") p.name = String(value);
+  else if (column === "price_cents") p.price = Money.cents(Number(value));
+  else if (column === "active") p.active = Number(value) === 1;
+}
+
+/** Apply one decision to the fresh objects (they hold the source's version of the row, or nothing if the source deleted it). */
+function applyDecision(products: Product[], c: RowConflict, d: Decision): void {
+  if (d.take === "theirs") return;                                  // the sandbox already holds the source's version
+  const id = Number(c.key.id);
+  let p = products.find((x) => x.id === id);
+  if (d.take === "mine" && c.sandbox === null) {                    // you deleted it: delete it again
+    if (p !== undefined) products.splice(products.indexOf(p), 1);
+    return;
+  }
+  if (p === undefined) {                                            // the source deleted it: bring your version back
+    const from = (c.sandbox ?? c.base) as Record<string, unknown>;
+    p = new Product(id, String(from.name), Money.cents(Number(from.price_cents)), Number(from.active) === 1);
+    products.push(p);
+  }
+  if (d.take === "mine") {
+    for (const col of c.columns) if (!sameValue(col.sandbox, col.base)) setColumn(p, col.column, col.sandbox);   // every column YOU changed
+  } else {
+    for (const [column, value] of Object.entries(d.values)) setColumn(p, column, value);                         // a third value
+  }
+}
+
+export async function mergeResolvingInObjects(ws: Workspace, decide: Decide, attempts = 3): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try { await ws.mergeBack(); return; }
+    catch (error) { if (!blockedByConflicts(error) || attempt >= attempts) throw error; }
+
+    const preview = await ws.previewMerge({ includeRows: true, rowLimit: 1000 });             // 1. what conflicts
+    const conflicts = readConflicts(preview, "merge", () => ["id"]);
+    const decisions = await decide(conflicts);                                                // 2. ask
+
+    await ws.syncFromSource({                                                                 // 3. take the source in
+      resolutions: Object.fromEntries(preview.instances.map((r) => [r.instanceId, { default: "source" as const }]))
+    });
+
+    const rows = (await ws.queryInstance("catalog", "SELECT id, name, price_cents, active FROM products")) as Record<string, unknown>[];
+    const { roots, snapshot } = compose<{ product: Product[] }>(catalog, { products: rows });  // 4. fresh objects
+
+    conflicts.forEach((c, i) => applyDecision(roots.product, c, decisions[i] ?? { take: "theirs" }));   // 5. decide in objects
+
+    for (const s of toSql(order(diff(catalog, snapshot, roots), [catalog]))) await ws.executeInstance(s.db, s.sql, s.params);
+    await ws.saveWork(`resolve ${conflicts.length} merge conflict(s)`);                       // 6. save; the loop merges again
+  }
+}
+```
+
+Showing the conflicts can be as simple as printing them (`decide` is where a console prompt, a UI or an LLM call goes):
+
+```ts
+const decideOnConsole: Decide = async (conflicts) => {
+  for (const c of conflicts) {
+    console.log(`${c.instanceId}.${c.table} ${JSON.stringify(c.key)}: you ${c.sandboxChange}, the source ${c.sourceChange}`);
+    for (const col of c.columns) console.log(`  ${col.column}: base=${JSON.stringify(col.base)} yours=${JSON.stringify(col.sandbox)} theirs=${JSON.stringify(col.source)}${col.conflicting ? "  <- both changed" : ""}`);
+  }
+  return conflicts.map(() => ({ take: "mine" }));   // replace with real answers
+};
+```
+
+**Telling refusals apart.** A refused `mergeBack` can need three different treatments; classify it first:
+
+```ts
+type Refusal = "partial" | "conflicts" | "constraints" | "schema" | "rules" | "other";
+function refusalOf(error: unknown): Refusal {
+  if (!(error instanceof WorkspaceOperationError)) return "other";
+  if (error.partial) return "partial";                                                  // finish with mergeBack(), never discard
+  if (error.problems.length > 0) return "rules";                                        // your validate hook said no
+  if (error.reports.some((r) => r.constraintViolations.length > 0)) return "constraints"; // fix these first: they also block a sync
+  if (error.reports.some((r) => r.schemaConflicts.length > 0)) return "schema";
+  if (error.reports.some((r) => r.dataConflicts.length > 0)) return "conflicts";
+  return "other";
+}
+```
+
+**Primary keys for `readConflicts`** come from your schema, or from SQLite itself (allowed in a workspace):
+
+```ts
+async function primaryKeyOf(ws: Workspace, instanceId: string, table: string): Promise<string[]> {
+  const rows = (await ws.queryInstance(instanceId, "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", [table])) as { name: string }[];
+  return rows.map((r) => r.name);
+}
+// collect them before calling readConflicts, which is synchronous:
+// const pks = new Map<string, string[]>(); for each report/table: pks.set(`${id}.${table}`, await primaryKeyOf(ws, id, table));
+// readConflicts(preview, "merge", (id, table) => pks.get(`${id}.${table}`) ?? [])
+```
+
+**Notes**
+
+- **The loop above is the one-graph shape.** With several databases and graphs: classify each refusal (`refusalOf`), handle `constraints` first, then `conflicts`, then `rules`; keep one decision type per question kind (for example `mine | theirs | values` for conflicts, `rename | adopt` for a duplicate, `substitute | remove | restore` for a broken rule); and in step 4 re-compose every graph.
+- **Policies and questions together:** step 3's plan may also answer some conflicts by rule, without asking. Example: stock counts from the warehouse scanners always win: `{ inventory: { default: "source", tables: { stock: "sandbox" } } }` keeps your whole `stock` rows (whole rows, see section 6), so leave those conflicts out of the questions and report them as "resolved by policy". `force: true` on `mergeBack` is the blunt version: your sandbox wins every conflicting row of every table.
+- **`SOURCE_DIRTY`** is not a conflict: someone left uncommitted edits on the source branch (`status()` shows `sourceDirty: true`). Report it and retry later (their owner must commit or discard them); never work around it.
+- **Detect early instead:** after `saveWork`, `previewSync({ includeRows: true })` shows the same conflicts before you try to merge (`readConflicts(preview, "sync", …)`). Step 3 onwards is identical.
+- **Several databases and graphs:** step 3 syncs every instance at once (all or nothing); in step 4 re-read and re-compose **every** graph whose rows may have changed, and route each conflict to the graph that owns its table (`c.instanceId`, `c.table`).
+- **Children and new records:** when a peer took the key of a record you created (both `added`), the usual answer is to give **yours a new key** in step 5 (after the sync, `ctx.nextInt` sees the peer's row) and keep both; when you re-key a parent, its children follow (their foreign keys are filled from the parent). Check whether any of your child rows ended up under the peer's record after step 3 and move or delete them.
+- **Constraint violations** (`report.constraintViolations`, for example both sides created the same `sku` under different ids) carry no rows and **also block `syncFromSource`**, so fix them first, in the current sandbox: find the clash by reading the source's current rows from inside the sandbox with DoltLite's table function `dolt_at_<table>(branch)` (read-only, allowed by the guard, also through an agent view), re-read the sandbox and compose fresh objects (your earlier work is already written there), change them, write the difference, `saveWork`, then merge (or run the data-conflict loop). Two usual answers: **rename yours** (a new `sku`), or **adopt theirs**: remove your record, add an object holding an **exact copy** of their row (read with `dolt_at_<table>`; identical inserts on both sides merge cleanly), and point your references (children, links, rows in other databases) at its key:
+
+  ```ts
+  const theirs = (await ws.queryInstance("catalog", "SELECT id, sku FROM dolt_at_products(?)", [report.sourceBranch])) as { id: number; sku: string }[];
+  const clash = mine.filter((p) => theirs.some((t) => t.sku === p.sku && t.id !== p.id));   // your new products whose sku the source took
+  ```
+- **Rules between databases** (`problems` from `validate`): there is no row conflict to read. `syncFromSource()` (clean), re-read, fix the objects (point the order at another customer, restore the record), write, save, merge.
+- **Decisions are data.** Log them with the conflicts (they are JSON) as the audit trail of who decided what, and write a `saveWork` message that says so.
+- **Giving up** is always possible: `destroy({ discard: true })` and the real data never saw your work.
 
 ---
 
@@ -497,6 +734,64 @@ Two different things are called `diff`: **the mapper's `diff(mapping, snapshot, 
 
 Change detection compares **rows**, never object internals: getters, methods, computed fields and private state cannot leak into a database unless your mapping writes them, and a column the mapping never writes is never touched.
 
+#### The API at a glance (TypeScript signatures)
+
+```ts
+type Row = Record<string, unknown>;                         // column -> value
+type Key = Record<string, unknown>;                         // key column -> value
+interface TableRef { db: string; table: string }
+interface RowTarget { target: TableRef; key: Key; row: Row } // one row an object stands for
+type RowsBySource = Record<string, readonly Row[]>;
+
+function defineMapping(def: { entities: Record<string, EntityDef>; sources?: Record<string, { key: string[] }> }): Mapping;  // throws INVALID_MAPPING
+function compose<T extends Record<string, unknown[]>>(mapping: Mapping, rows: RowsBySource): { roots: T; snapshot: Snapshot };
+function diff(mapping: Mapping, snapshot: Snapshot | undefined, roots: Record<string, unknown[]>,
+              options?: { existing?: readonly RowTarget[]; known?: readonly RowTarget[]; scope?: "read" | "complete" }): ChangeSet;
+function merge(sets: readonly ChangeSet[]): ChangeSet;                                       // throws ChangeSetConflictError
+function order(cs: ChangeSet, mappings: readonly Mapping[], extra?: readonly TableDependency[]): Step[];
+function toSql(steps: readonly Step[]): { db: string; table: string; sql: string; params: unknown[] }[];
+function dependenciesOf(mappings: readonly Mapping[]): TableDependency[];
+function quoteIdentifier(name: string): string;
+
+interface ChangeSet { version: 1; tables: TableChange[] }
+interface TableChange { db: string; table: string; keyColumns: string[]; inserts: Row[]; updates: { key: Key; set: Row }[]; deletes: Key[] }
+type Step = { op: "insert"; db: string; table: string; row: Row }
+          | { op: "update"; db: string; table: string; key: Key; set: Row }
+          | { op: "delete"; db: string; table: string; key: Key };
+interface TableDependency { table: TableRef; after: TableRef }
+
+function emptyChangeSet(): ChangeSet;
+function isEmpty(cs: ChangeSet): boolean;
+function countChanges(cs: ChangeSet): { inserts: number; updates: number; deletes: number };
+function rowsInserted(cs: ChangeSet): RowTarget[];                // feed to another diff as `known` or `existing`
+function tableOf(cs: ChangeSet, db: string, table: string): TableChange | undefined;
+function serializeChangeSet(cs: ChangeSet): unknown;              // JSON-safe (bigint, bytes, dates)
+function deserializeChangeSet(json: unknown): ChangeSet;
+
+interface ReadContext {    // given to fromRow and create
+  entity: string; source: string;
+  lookup(source: string, key: Key): Row | undefined;               // a row of another source (declared in `sources` if no entity reads it)
+  ref<T>(entity: string, key: Key): T | undefined;                 // the object already built for that key (identity map)
+}
+interface WriteContext {   // given to toRows, newKey and validate
+  entity: string; parent: unknown; parentKey: Key | undefined;     // for child entities
+  find(db: string, table: string, match: Row): Row | undefined;    // a known row whose columns equal `match`
+  nextInt(db: string, table: string, column: string): number;      // largest known value + 1 (each call hands out a new one)
+  existingKeys(db: string, table: string): Key[];                  // keys of all known rows
+}
+```
+
+"Known rows" for `find`, `nextInt` and `existingKeys` are: the snapshot (or `existing`), `known`, and the rows produced so far in this `diff`.
+
+**Rules of the write direction** (they hold for both styles):
+
+- An entity writes **exactly the columns its rows list**. A column left out is never written: an existing row keeps its value, a new row gets the database default. So a view that never lists `bank_ref` cannot change it, and a `Supplier` whose `toRows` lists `active: s.active ? 1 : 0` is deactivated by setting the property (an **update**, even though the row will no longer match a query that filters on `active = 1`).
+- A row is identified by its `key`, which must be the table's **whole primary key** (for example `{ supplier_id, kind }`). A key absent from the snapshot is an **insert**, a key that disappeared is a **delete**, and a key present in both gives an **update** of the changed columns only. Changing a value that is part of the key (re-pointing a `stock` row from item 41 to item 900 when its key is `(warehouse_id, item_id)`) is therefore a delete of the old row plus an insert of the new one.
+- **Visit order inside one `diff`:** root entities in declaration order, each object followed by its children (depth first), link tables last. So a child or another root that reads a new object's key (`level.item.id`) must be declared **after** the entity that owns that object (declare `item` before `warehouse`/`level`), otherwise the key is still missing (`MISSING_KEY`).
+- `assignKey` runs **during `diff`** and stores the generated key in your object. Objects are yours, so an object may appear in several graphs: graph A's line can hold graph B's `Item` object and write `item_id: line.item.id`, as long as graph B was diffed first (so the new item has its id). The mapper compares rows, not object identity.
+- `compose` returns only **root** objects. Reference objects and children are reached through your objects (a line's `product`); if you need "the product with id 7" later, build your own index (`new Map(products.map(p => [p.id, p]))`) from the objects or rows you have.
+- Declarative `create(props)` only sees the `fields`; link partners and children are added afterwards by `link.attach` / `attach`, so initialize containers empty (`tags = new Set()`). An entity that needs a reference (a stock level pointing at an `Item`) uses callbacks (`fromRow` with `ctx.ref`, `toRows` with `level.item.id`); styles mix per entity in one mapping.
+
 #### A first mapping
 
 ```ts
@@ -551,9 +846,22 @@ for (const s of toSql(order(change, [catalog]))) await ws.executeInstance(s.db, 
 | `reference: true` | Read for lookups, one shared instance per key, **never written**. |
 | `orphans: "error" \| "skip"` | A row whose parent was not read (hidden by a subset): `error` (default) or `skip`. `skip` keeps it out of the model and out of the snapshot, so it is never deleted. |
 
-Entities must be declared in dependency order: a parent before its children, both ends of a link before the link. Row sets used only through `ctx.lookup` are declared in `defineMapping({ sources: { name: { key: [...] } } })`.
+Every entity needs a read side (`fromRow` or `fields`) and, unless it is a `reference`, a write side (`toRows`, or `fields` with `target`); `defineMapping` refuses it otherwise (`INVALID_MAPPING`). It also checks: a child needs `attach` and `children`; a parent and both ends of a link must be owned entities (not references, not links); a reference has no parent; a `foreignKey` must map exactly the key columns of the entity it points to. Entities must be declared in dependency order: a parent before its children, both ends of a link before the link. Row sets used only through `ctx.lookup` are declared in `defineMapping({ sources: { name: { key: [...] } } })`.
 
-Converters: `converter(read, write)`, `field(column, converter?)`, `nullable(c)`, `boolean01`, `isoDate`, `jsonText`, `enumOf([...])`, `exactInteger` (bigint-safe), `bytes`. A converter satisfies `read(write(x)) == x` and throws a `MapperError` (`INVALID_VALUE`) on a value it cannot represent.
+**Converters** (each is `{ read(columnValue), write(propertyValue) }`, satisfies `read(write(x)) == x`, and throws `MapperError` `INVALID_VALUE` on a value it cannot represent):
+
+| Converter | Column value | Property value |
+|---|---|---|
+| `converter<A, B>(read, write)` | anything | your type (money, ids, value objects) |
+| `boolean01` | `0` / `1` (also `0n`, `1n`, `true`, `false`) | `boolean` |
+| `isoDate` | ISO 8601 text; reads anything `new Date()` accepts, **writes** the `toISOString()` form (`2026-01-05T00:00:00.000Z`) | `Date` |
+| `jsonText` | JSON text | the parsed value (written back with `JSON.stringify`, so key order is yours) |
+| `enumOf(["draft", "sent"] as const)` | text, one of the values | the string union |
+| `exactInteger` | any integer (`number` or `bigint`) | `bigint`; written back as `number` when safe, else `bigint` |
+| `bytes` | BLOB (`Uint8Array`) | a private `Uint8Array` copy |
+| `nullable(c)` | `NULL` or what `c` reads | `null` or what `c` returns |
+
+The snapshot is built from your objects through the same write path, so an unedited object never shows as changed, whatever the stored format; but a value you **do** change is written in the converter's format (a column seeded as `2026-01-05` gets `2026-03-01T00:00:00.000Z`), so mixed formats appear in the table. Seed in the converter's format (full ISO timestamps), or write your own converter for date-only text. `field(column, converter?)` attaches one to a declarative field. On **read** a converter sees every value, `NULL` included, so wrap converters of nullable columns in `nullable(...)` (`isoDate` alone throws on `NULL`). On **write**, `null` and `undefined` property values are written as they are, without calling the converter.
 
 #### Callback style: any TypeScript construct
 
@@ -574,20 +882,120 @@ customer: {
 
 Here a `Customer` class with methods and a `Map` of orders is built from two row sets and written to two tables. Nothing about `Customer` knows about the mapper.
 
-#### Objects that never came from a database (imports)
-
-`diff(mapping, undefined, roots, { existing })`: with no snapshot, every object without a known row is an insert. Pass the rows that already exist as `existing` and an object whose row is known becomes an update of the differing columns; inside `toRows`, `ctx.find(db, table, match)` resolves a natural key (a sku, an email) to its row. `scope: "complete"` also deletes existing rows the objects do not mention (use it only when the objects are the whole set).
+#### Relations: children, links and references (a complete mapping)
 
 ```ts
-const existing = rows.map((r) => ({ target: { db: "catalog", table: "products" }, key: { id: r.id }, row: r }));
-const change = diff(importMapping, undefined, { priceItem: parsedItems }, { existing });
+import { defineMapping, field, boolean01, type Mapping, type Row } from "doltlite-workspace/mapper";
+
+// your classes (plain fields, so Node's type stripping can run them)
+class Product { id: number; sku: string; active: boolean; constructor(id: number, sku: string, active: boolean) { this.id = id; this.sku = sku; this.active = active; } }
+class Line { lineNo: number; qty: number; product: Product; constructor(lineNo: number, qty: number, product: Product) { this.lineNo = lineNo; this.qty = qty; this.product = product; } }
+class Order { id: number; status: string; lines: Line[] = []; constructor(id: number, status: string) { this.id = id; this.status = status; } }
+class Supplier { id: string; name: string; orders = new Map<number, Order>(); constructor(id: string, name: string) { this.id = id; this.name = name; } }
+
+const purchasing: Mapping = defineMapping({
+  entities: {
+    // a REFERENCE: read so that lines can point at it, one shared instance per key, never written by this mapping
+    product: { source: "products", key: ["id"], reference: true, fromRow: (r: Row) => new Product(Number(r.id), String(r.sku), Number(r.active) === 1) },
+    // a ROOT: no parent; compose returns these in roots.supplier
+    supplier: {
+      source: "suppliers", key: ["id"],
+      fromRow: (r) => new Supplier(String(r.id), String(r.name)),
+      toRows: (s: Supplier) => [{ target: { db: "partners", table: "suppliers" }, key: { id: s.id }, row: { id: s.id, name: s.name } }],
+      tables: [{ db: "partners", table: "suppliers" }]
+    },
+    // a CHILD of supplier (one-to-many), kept in a Map
+    order: {
+      source: "orders", key: ["id"],
+      parent: { entity: "supplier", foreignKey: { supplier_id: "id" } },        // orders.supplier_id -> suppliers.id
+      fromRow: (r) => new Order(Number(r.id), String(r.status)),
+      attach: (s: Supplier, o: Order) => { s.orders.set(o.id, o); },
+      children: (s: Supplier) => s.orders.values(),
+      // supplier_id is NOT written here: the mapper fills it from the parent (so moving an order to another supplier updates it)
+      toRows: (o: Order) => [{ target: { db: "purchasing", table: "orders" }, key: { id: o.id }, row: { id: o.id, status: o.status } }],
+      tables: [{ db: "purchasing", table: "orders" }],
+      keyOf: (o: Order) => ({ id: o.id }),
+      newKey: (_o, ctx) => ({ id: ctx.nextInt("purchasing", "orders", "id") }),
+      assignKey: (o: Order, key) => { o.id = Number(key.id); }
+    },
+    // a CHILD of order with a composite key; order_id comes from the parent, so it is left undefined in key and row
+    line: {
+      source: "lines", key: ["order_id", "line_no"],
+      parent: { entity: "order", foreignKey: { order_id: "id" } },
+      fromRow: (r, ctx) => new Line(Number(r.line_no), Number(r.qty), ctx.ref<Product>("product", { id: r.product_id }) as Product),
+      attach: (o: Order, l: Line) => { o.lines.push(l); },
+      children: (o: Order) => o.lines,
+      toRows: (l: Line) => [{ target: { db: "purchasing", table: "lines" }, key: { order_id: undefined, line_no: l.lineNo },
+                              row: { line_no: l.lineNo, qty: l.qty, product_id: l.product.id } }],
+      tables: [{ db: "purchasing", table: "lines" }]
+    }
+  }
+});
 ```
+
+- **Rows by source name:** `compose(purchasing, { products, suppliers, orders, lines })`, each an array of plain rows (cast what `queryInstance` returns: `as Row[]`). Every `source` an entity names must be present (`MISSING_SOURCE`), even if empty.
+- **Children:** a child's foreign-key columns that the row leaves `undefined` are filled from the parent's key, in the row and in the key. Adding a child to its parent's container inserts it; removing it deletes its rows (and its own children's); moving it to another parent updates the foreign key. `keyOf` is needed only when the key cannot be read from the first row `toRows` returns.
+- **References:** `ctx.ref(entity, key)` returns the one object built for that key (the identity map), so every line that points at product 7 holds the same `Product`. Changing a referenced object changes nothing in the database (this mapping never writes `product`); changing **which** object a line points at (`line.product = other`) updates `product_id`. The referenced entity must be declared before the entities that use it.
+- **Links (many-to-many),** for example tags on products, both owned by the same mapping:
+
+  ```ts
+  productTags: {
+    source: "productTags", key: ["product_id", "tag_id"],
+    target: { db: "catalog", table: "product_tags" },
+    link: {
+      left: { entity: "product", foreignKey: { product_id: "id" } },   // link column -> key column of that entity
+      right: { entity: "tag", foreignKey: { tag_id: "id" } },
+      attach: (p: CatalogProduct, t: Tag) => { p.tags.add(t); },        // reading: wire a pair
+      pairs: (p: CatalogProduct) => p.tags                              // writing: the partners of a left object, now
+    }
+  }
+  ```
+
+  Both ends must be entities of the same mapping, declared before the link. A pair added to the `Set` inserts a link row, a pair removed deletes it. A partner that is no longer in the graph (you removed the tag but a product still holds it) throws `DANGLING_REFERENCE`.
+- **Declarative entities** (`fields` + `target`) write every property listed in `fields`; key columns are taken from the row (`targetKey` if the table's key differs from `key`).
+- **Reading again** after the sandbox changed (after `syncFromSource`, after another writer): call `compose` again on fresh rows. A snapshot belongs to the objects composed with it; never diff objects against a snapshot taken from different rows.
+- **Several rounds of edits:** a snapshot does not move when you apply a change set. Diffing the same objects again against the old snapshot repeats every change already written (inserts fail on their primary key). Before a second round (a fix after a conflict, the next step of a wizard), re-read the sandbox and `compose` again, then edit the fresh objects.
+
+#### Objects that never came from a database (imports)
+
+`diff(mapping, undefined, roots, { existing })`: with no snapshot, every object without a known row is an insert. Pass the rows that already exist as `existing` and an object whose row is known becomes an update of the differing columns; inside `toRows`, `ctx.find(db, table, match)` resolves a natural key (a sku, an email) to its row. `scope: "complete"` also deletes existing rows the objects do not mention: **every row passed as `existing` that no object produced** becomes a delete, so pass as `existing` only the rows of the tables (and the part of them) that the import is the whole truth for. Example: a complete list of warehouses, given the current `warehouses` rows as `existing`, inserts new ones, updates changed ones and deletes the ones missing from the list.
+
+```ts
+interface PriceItem { sku: string; name: string; price: number }   // parsed and checked JSON
+
+const importMapping = defineMapping({
+  entities: {
+    priceItem: {
+      source: "products", key: ["id"],
+      // every entity must be readable (fromRow or fields), even one only used to write; defineMapping checks it
+      fromRow: (r): PriceItem => ({ sku: String(r.sku), name: String(r.name), price: Number(r.price_cents) / 100 }),
+      toRows: (item: PriceItem, ctx) => {
+        const known = ctx.find("catalog", "products", { sku: item.sku });       // natural key -> existing row
+        const cents = Math.round(item.price * 100);
+        if (known !== undefined)                                                // existing: an update of the price only
+          return [{ target: { db: "catalog", table: "products" }, key: { id: known.id }, row: { id: known.id, price_cents: cents } }];
+        return [{ target: { db: "catalog", table: "products" }, key: { id: undefined },                // new: newKey fills the id
+                  row: { id: undefined, sku: item.sku, name: item.name, price_cents: cents, active: 1 } }];
+      },
+      tables: [{ db: "catalog", table: "products" }],
+      newKey: (_item, ctx) => ({ id: ctx.nextInt("catalog", "products", "id") }),
+      validate: (item: PriceItem) => { if (!(item.price >= 0)) throw new Error(`bad price for ${item.sku}`); }
+    }
+  }
+});
+
+const existing = rows.map((r) => ({ target: { db: "catalog", table: "products" }, key: { id: r.id }, row: r }));
+const imported = diff(importMapping, undefined, { priceItem: parsedItems }, { existing, known: rowsInserted(graphChanges) });
+const all = merge([graphChanges, imported]);
+```
+
+**Two change sets that both create rows:** give the second `diff` the first one's new rows as `known` (`rowsInserted`), otherwise both hand out the same next id and `merge` reports a contradiction (two different inserts for one key). Identical inserts (same key, same values) coalesce.
 
 **Treat imports as untrusted:** parse and check the shape with an allowlist (and `validate`) before objects exist.
 
 #### Keys that the mapper cannot see: `known`
 
-If some rows are invisible to a graph (hidden by a subset), a new id could collide with one. `diff(…, { known: rows })` makes those rows visible to `find`, `nextInt` and `existingKeys` **without** ever updating or deleting them. Pass ids only, not hidden content. If you cannot, a collision is still caught by the primary key and the whole write is refused.
+If some rows are invisible to a graph (hidden by a subset), a new id could collide with one. `diff(…, { known })`, where `known` is a `RowTarget[]` (`{ target, key, row }` per row, as `rowsInserted` returns), makes those rows visible to `find`, `nextInt` and `existingKeys` **without** ever updating or deleting them. Pass ids only, not hidden content. If you cannot, a collision is still caught by the primary key and the whole write is refused.
 
 #### Change sets
 
@@ -602,7 +1010,9 @@ Plain, JSON-friendly data you can log, test, review, store and replay: `serializ
 - **`toSql(steps)`** is the one part that knows SQL and is optional: quoted identifiers, every value a bound parameter, an INSERT listing only the columns the row has (the rest keep their defaults), an UPDATE setting only the changed columns, always keyed by the row's primary key.
 - **`rowsInserted(changeSet)`** lists the rows a change set creates, to pass to another `diff` as `existing` or `known`, so ids are not handed out twice across sources.
 
-**Errors:** `MapperError` (from `doltlite-workspace/mapper`) with a `code`: `INVALID_MAPPING`, `MISSING_SOURCE`, `MISSING_KEY`, `ORPHAN_ROW`, `DUPLICATE_ROW`, `DANGLING_REFERENCE`, `VALIDATION_FAILED`, `INVALID_VALUE`, `DEPENDENCY_CYCLE`; `ChangeSetConflictError` for merge contradictions. Errors thrown by your own callbacks pass through unchanged. Objects reachable from two parents, or two objects with the same key, must produce identical rows, otherwise `DUPLICATE_ROW`.
+- **Small helpers:** `dependenciesOf([mappings])` returns the `TableDependency[]` that `order` derives from mappings (to inspect or extend); `quoteIdentifier(name)` quotes a table or column name the way `toSql` does. An `SqlStatement` from `toSql` is `{ db, table, sql, params }`.
+
+**Errors:** `MapperError` (from `doltlite-workspace/mapper`) with a `code` and the `entity` it concerns: `INVALID_MAPPING`, `MISSING_SOURCE`, `MISSING_KEY`, `ORPHAN_ROW`, `DUPLICATE_ROW`, `DANGLING_REFERENCE`, `VALIDATION_FAILED`, `INVALID_VALUE`, `CHANGESET_CONFLICT`, `DEPENDENCY_CYCLE`. `ChangeSetConflictError` (code `CHANGESET_CONFLICT`, with `table` and `key`) is thrown by `merge`. `ValidationError` (code `VALIDATION_FAILED`, `new ValidationError(message, entity, key?)`) is a ready-made class for **your** `validate` callbacks to throw; the mapper never wraps errors: whatever your callbacks throw passes through unchanged. Objects reachable from two parents, or two objects with the same key, must produce identical rows, otherwise `DUPLICATE_ROW`.
 
 ### 8.D Bending the mapper to your life cycle
 
@@ -634,6 +1044,16 @@ for (const s of toSql(steps)) await ws.executeInstance(s.db, s.sql, s.params);
 ```
 
 **Apply steps your own way.** `order()` returns `Step[]` (`{ op: "insert" | "update" | "delete", db, table, row | key, set }`). Instead of `toSql` you can feed them to a batching layer, a different SQL dialect, a query builder or an audit log. Keep the order.
+
+**A unique value moving from one row to another.** `order` puts all inserts before all deletes. If a new row takes a `UNIQUE` value from a row you delete in the same change set (you replace your product `sku-9`, id 41, with an exact copy of the peer's `sku-9`, id 900), the insert fails on the constraint while the old row still exists. Apply the deletes of that table first:
+
+```ts
+const steps = order(change, mappings);
+const first = steps.filter((s) => s.op === "delete" && s.db === "catalog" && s.table === "products");
+for (const s of toSql([...first, ...steps.filter((s) => !first.includes(s))])) await ws.executeInstance(s.db, s.sql, s.params);
+```
+
+(Without SQLite `FOREIGN KEY` clauses nothing else objects to this order; if you declared them, delete the children that point at the old row in the same way, or re-point them before.)
 
 **Customize ordering across databases** with `order`'s third argument; the mapping only knows about its own entities.
 
@@ -708,7 +1128,26 @@ try {
 
 Useful independent checks: the set of **changed tables** per database (`ws.diff()` before the merge lists them), exact rows of changed tables, `SELECT dolt_hashof_table('interactions')` before and after for tables you promise not to touch, and references across databases.
 
-**Test with real files.** Use a temporary folder per test, `createDatabase` for fresh databases, and the same code path as production. Inject failures to prove all-or-nothing: make one statement fail (for example an insert violating `NOT NULL`) and assert that every source branch head (`SELECT dolt_hashof('HEAD')` on `main`, read with a standalone instance) is unchanged and only `main` exists afterwards. Simulate a peer by changing the source directly (a standalone connection that updates and commits on `main`) between `saveWork` and `mergeBack`, then assert the merge is refused (a conflict, or your `validate` problems) and that no database moved.
+**Test with real files.** Use a temporary folder per test, `createDatabase` for fresh databases, and the same code path as production. Inject failures to prove all-or-nothing: make one statement fail (for example an insert violating `NOT NULL`) and assert that every source branch head (`SELECT dolt_hashof('HEAD') AS h` on `main`, read with a standalone instance) is unchanged and only `main` exists afterwards (`SELECT name FROM dolt_branches`).
+
+**Simulate a colleague (a peer)** by changing the source directly, between your `saveWork` and `mergeBack`, with a standalone connection that commits on `main` like another process would:
+
+```ts
+async function peerCommits(file: string, statements: string[], message: string): Promise<string> {
+  const peer = new DoltLiteInstance(file, doltliteAdapter, { branch: "main", committer: { name: "Peer", email: "peer@example.invalid" } });
+  try {
+    for (const sql of statements) await peer.execute(sql);
+    await peer.add();                      // stage everything
+    return await peer.commit(message);     // the new head of main
+  } finally {
+    await peer.close();
+  }
+}
+```
+
+A standalone connection may be open on a file while a workspace has it attached (that is exactly what another process would do); close it right after. Read a table's content hash with `SELECT dolt_hashof_table('audit_log') AS h` (one row `{ h }`); `compactDatabase` never changes it or any branch head.
+
+Then assert the merge is refused (a conflict, a constraint violation, or your `validate` problems), that no database moved (heads equal what the peer left), and, after your resolution, the exact final rows: yours where you won, the peer's where they won, and the peer's other changes intact.
 
 **Always close what you open** (`destroy`, `DoltLiteInstance.close`, `hints.stop()`), especially on Windows where open files cannot be deleted.
 
@@ -719,6 +1158,7 @@ Useful independent checks: the set of **changed tables** per database (`ws.diff(
 **Database files**
 - One database is **one `.db` file** holding tables, history and every branch, **including sandboxes**. While open, DoltLite keeps a hidden sidecar `.<name>.db-lock` next to it; leave it alone and out of version control. There is no separate `-wal` or journal file to copy.
 - **Create** with `createDatabase(path, { schema?, commitMessage?, committer? })`, which returns the canonical path. It always makes the first commit (a sandbox starts at the committed tip; a never-committed file looks dirty from other branches and `mergeBack` would refuse with `SOURCE_DIRTY`), never overwrites (`FILE_EXISTS`: catch it to mean "already there"), builds under a temporary name and puts the file in place only when complete (a failing schema leaves nothing behind), and runs your schema as trusted SQL without the guard (never pass untrusted text). The folder must exist (`INVALID_ARGUMENT` otherwise).
+- **Seed data** goes in the same `schema` string (it is plain SQL, several statements, no parameters): `INSERT … VALUES …`, and for many generated rows a recursive CTE, which is far faster than thousands of calls: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) INSERT INTO audit_log(id, note) SELECT i, 'note ' || i FROM n;`. Only synthetic data.
 - A file created by hand (driver or CLI) needs one commit before use: `SELECT dolt_commit('-A', '--allow-empty', '-m', 'first commit')`.
 - **Existing SQLite files** are refused (`NOT_A_DOLTLITE_DATABASE`). Create a DoltLite database and copy the tables with the `doltlite` CLI (`ATTACH` the old file, then `INSERT INTO … SELECT`); the CLI ships inside the driver package (`binPath()` from `@dolthub/doltlite`).
 - **Backups:** copy the single file while no process has it open, or use the CLI's `.backup`. A copy contains whatever sandboxes exist at that moment.
@@ -726,7 +1166,25 @@ Useful independent checks: the set of **changed tables** per database (`ws.diff(
 - **Leftover sandboxes:** `listSandboxes` / `deleteSandboxes` (7.8).
 - **Deleting a database:** delete the file yourself when nothing has it open. `destroy`, `detachInstance` and `deleteSandboxes` delete only sandbox branches, never files or source branches.
 
-**Schema changes** (migrations) are ordinary changes: run your DDL through a workspace (`executeInstance`), save and merge it like data. A merge that changes a primary key or conflicts on schema is refused (`schemaConflicts`).
+**Schema changes** (migrations) are ordinary changes: run your DDL through a workspace (`executeInstance`), save and merge it like data. A migration that must run once is made idempotent with a version table, all in one atomic string:
+
+```ts
+const [{ v }] = (await ws.queryInstance("orders", "SELECT coalesce(max(v), 1) AS v FROM schema_version")) as { v: number }[];
+if (v < 2) await ws.executeInstance("orders", "ALTER TABLE order_lines ADD COLUMN note TEXT NOT NULL DEFAULT ''; INSERT INTO schema_version(v) VALUES (2);");
+```
+
+(create `schema_version` in the first schema; two workspaces that both run the same migration add identical columns and identical rows, which merges cleanly).
+
+How schema changes merge:
+
+| Your sandbox | The source | Result |
+|---|---|---|
+| added column A | added a different column B (or changed only data) | clean |
+| added column A | added the same column A with the same definition | clean |
+| added column A | added column A with a **different** definition | `schemaConflicts` (`"both branches add column 'note' with different definitions"`) |
+| created table T | created the identical table T with identical rows | clean |
+
+A schema conflict blocks both `mergeBack` and `syncFromSource`, and neither a plan nor `force` can resolve it. Resolve it in the sandbox: **undo your schema change** (`ALTER TABLE … DROP COLUMN note`; your other data changes stay), `saveWork`, merge (now clean, the source's definition wins), then `syncFromSource()` and redo your change differently (another column name) if you still need it. A merge that changes a primary key is refused the same way.
 
 **Concurrency and identity:** see 7.6. Set `committer` so history says who changed what. Do not rely on SQLite commit hooks to observe branch changes (ref moves fire none).
 
@@ -765,6 +1223,8 @@ const now = await hints.conflictHints();   // [{ instanceId, kind: "sandbox-over
 hints.watch({ intervalMs: 2000 });         // opt in to polling for other processes (same-process changes are instant)
 hints.stop();                              // stop polling before destroy (the timer never keeps the process alive)
 ```
+
+Each `conflict-risk` event delivers the whole current list (`ConflictHint[]`), not one hint per event. A hint is `{ instanceId, kind, level, table, pk?, otherBranch?, otherState? }`: `sandbox-overlap` means another workspace's sandbox (`otherBranch`, `otherState: "committed" | "uncommitted"`) changed what you changed; `source-moved` means the source branch did since your sandbox was copied (for example after that other workspace merged). Every hint comes as a `table` entry plus, where rows are known, `row` entries with `pk`. Only workspaces of this process are observed without polling; changes made by other processes or by standalone connections show up through `watch` or an explicit `await hints.conflictHints()`, which always computes the current list. In one process, `conflict-risk` fires shortly after (asynchronously, not before the other call returns) another workspace on the same file saves or merges, and `await hints.conflictHints()` gives the current list at any time; for other processes call `watch`. Typical use: two workspaces of the same app (two users' sessions) on the same files, each warned as soon as the other touches the same rows, long before either merges. Hints need the hints module only; stop them before `destroy`.
 
 Hints are **advisory only** and never block anything: table-level hints can be false alarms (same table, different rows). `previewMerge` and `mergeBack` remain the authority.
 
@@ -820,7 +1280,13 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | Can I write through a view? | Write to the base tables (or define `INSTEAD OF` triggers, as in SQLite). Reading views is fine. |
 | How do I insert rows whose ids the database assigns? | `executeInstance` returns `lastInsertRowid`. With the mapper prefer app-assigned keys (`newKey`) when children are created in the same change. |
 | Two sources of change touched the same row | `merge` throws `ChangeSetConflictError` before anything is written; decide a policy (ordering, one wins, ask a person) in your code. |
-| A peer changed the same row on `main` | `mergeBack` is blocked (`reports`). Resolve with `resolutions`, `syncFromSource` first, or discard. |
+| A peer changed the same row on `main` | `mergeBack` is blocked (`reports`). Resolve with `resolutions` (whole rows), in your objects (7.9), or discard. |
+| A peer changed a different column of a row I changed | Not a conflict: the merge keeps both changes (section 6). |
+| I took `"sandbox"` for a row and lost the peer's other edit | A plan takes whole rows. Resolve column by column in your objects (7.9). |
+| `constraintViolations` but no conflicting rows | Both sides' rows together break a `UNIQUE` (or other) constraint. Find the clash with `dolt_at_<table>(sourceBranch)`, fix your rows, save, merge (7.9). `syncFromSource` is refused the same way until then. |
+| How do I read the source's current data from inside a workspace? | `SELECT … FROM dolt_at_<table>(?)` with the source branch name: the table as of that branch's last commit, read-only. |
+| After `syncFromSource` my diff reverts a peer's change | You diffed old objects against an old snapshot. Re-read and `compose` again after every sync (7.9, step 4). |
+| My second round of edits fails with a primary-key error | The snapshot still describes the rows before your first change set, so the first round's inserts were emitted again. Re-read and `compose` before each new round (8.C). |
 | A peer broke a reference between databases without conflicting | Catch it with `mergeBack({ validate })` (section 10). |
 | Which side is `our_*` in conflict rows? | In a merge-back preview `our_*` is the source and `their_*` your sandbox (reversed in a sync preview). Resolutions always use `"sandbox"`/`"source"`. |
 | Can I keep using a workspace after `mergeBack`? | Yes. Keep working, save and merge again (section 5). |
@@ -895,4 +1361,4 @@ await runTask(async (ws) => {
 await verify();
 ```
 
-Where to see more: the repository's `examples/realistic/` is a larger application using these patterns (three databases, a subset, two object graphs, an import, a safe write-back with a `validate` hook and an integrity proof).
+For the parts this skeleton leaves out: conflicts resolved in your objects (7.9), crash-safe jobs (7.4), review before merge (7.2), agents (7.7), and the mapper's relations (8.C).

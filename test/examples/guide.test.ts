@@ -9,8 +9,9 @@ import { openDb } from "../support/driver.js";
 import * as lib from "../../src/index.js";
 import {
   DoltLiteInstance, LibraryError, Workspace, WorkspaceOperationError, compactDatabase, createDatabase, deleteSandboxes, doltliteAdapter,
-  listSandboxes, type MergeValidationView, type MergeValidator
+  listSandboxes, type MergePreview, type MergeValidationView, type MergeValidator
 } from "../../src/index.js";
+import type { Mapping, Row } from "../../src/mapper/index.js";
 import { LIBRARY_ERROR_CODES } from "../../src/errors.js";
 import { TEST_HOOK } from "../../src/internal/test-hooks.js";
 import * as mapper from "../../src/mapper/index.js";
@@ -36,11 +37,8 @@ describe("GUIDE.md names everything", () => {
 
   it("mentions every library error code, every mapper export and mapper error code, and every WorkspaceOperationError field", () => {
     for (const code of LIBRARY_ERROR_CODES) expect(guide, `code ${code}`).toContain(code);
-    for (const name of Object.keys(mapper)) {
-      if (["quoteIdentifier", "dependenciesOf", "ValidationError"].includes(name)) continue; // small helpers, covered by the mapper README
-      expect(guide, `mapper export ${name}`).toContain(name);
-    }
-    for (const code of ["INVALID_MAPPING", "MISSING_SOURCE", "MISSING_KEY", "ORPHAN_ROW", "DUPLICATE_ROW", "DANGLING_REFERENCE", "VALIDATION_FAILED", "INVALID_VALUE", "DEPENDENCY_CYCLE"]) {
+    for (const name of Object.keys(mapper)) expect(guide, `mapper export ${name}`).toContain(name); // the guide must be enough on its own
+    for (const code of ["INVALID_MAPPING", "MISSING_SOURCE", "MISSING_KEY", "ORPHAN_ROW", "DUPLICATE_ROW", "DANGLING_REFERENCE", "VALIDATION_FAILED", "INVALID_VALUE", "CHANGESET_CONFLICT", "DEPENDENCY_CYCLE"]) {
       expect(guide, `mapper code ${code}`).toContain(code);
     }
     for (const f of ["operation", "outcomes", "reports", "partial", "problems"]) expect(guide).toContain(`\`${f}\``);
@@ -443,6 +441,761 @@ describe("GUIDE.md section 8: connecting a domain model", () => {
     });
     expect(rows(file, "main", "SELECT count(*) AS n FROM order_lines")[0]?.n).toBe(3);
     expect(() => merge([fromOrderPlaced(events[0]!), { ...fromOrderPlaced({ ...events[0]!, customerId: "other" }) }])).toThrow(mapper.ChangeSetConflictError);
+  });
+});
+
+// ---- section 6 (what conflicts), 7.9 (resolving in objects), 11 (peer), 4 (standalone instance), 8.C (relations) ----------
+
+/** Section 11's peer helper, as written there. */
+async function peerCommits(file: string, statements: string[], message: string): Promise<string> {
+  const peer = new DoltLiteInstance(file, doltliteAdapter, { branch: "main", committer: { name: "Peer", email: "peer@example.invalid" } });
+  try {
+    for (const sql of statements) await peer.execute(sql);
+    await peer.add();
+    return await peer.commit(message);
+  } finally {
+    await peer.close();
+  }
+}
+
+// 7.9's helper, as written there
+type RowChange = "added" | "modified" | "removed";
+interface ColumnConflict { column: string; base: unknown; sandbox: unknown; source: unknown; conflicting: boolean }
+interface RowConflict {
+  instanceId: string; table: string; key: Record<string, unknown>;
+  base: Record<string, unknown> | null; sandbox: Record<string, unknown> | null; source: Record<string, unknown> | null;
+  sandboxChange: RowChange; sourceChange: RowChange; columns: ColumnConflict[];
+}
+const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+function readConflicts(preview: MergePreview, direction: "merge" | "sync", keyColumns: (instanceId: string, table: string) => readonly string[]): RowConflict[] {
+  const sandboxSide = direction === "merge" ? "their" : "our";
+  const sourceSide = direction === "merge" ? "our" : "their";
+  const out: RowConflict[] = [];
+  for (const report of preview.instances) {
+    for (const t of report.dataConflicts) {
+      const rows = (t.rows ?? []) as Record<string, unknown>[];
+      if (rows.length < t.count) throw new Error(`${report.instanceId}.${t.table}: ${t.count} conflicting rows but only ${rows.length} read; raise rowLimit`);
+      for (const r of rows) {
+        const cols = Object.keys(r).filter((k) => k.startsWith("base_")).map((k) => k.slice("base_".length));
+        const version = (side: string, gone: boolean): Record<string, unknown> | null =>
+          gone ? null : Object.fromEntries(cols.map((c) => [c, r[`${side}_${c}`]]));
+        const sandboxChange = r[`${sandboxSide}_diff_type`] as RowChange;
+        const sourceChange = r[`${sourceSide}_diff_type`] as RowChange;
+        const base = version("base", sandboxChange === "added" && sourceChange === "added");
+        const sandbox = version(sandboxSide, sandboxChange === "removed");
+        const source = version(sourceSide, sourceChange === "removed");
+        const some = (sandbox ?? source ?? base) as Record<string, unknown>;
+        const key = Object.fromEntries(keyColumns(report.instanceId, t.table).map((c) => [c, some[c]]));
+        const columns = cols
+          .map((c) => ({ column: c, base: base?.[c] ?? null, sandbox: sandbox?.[c] ?? null, source: source?.[c] ?? null }))
+          .filter((x) => !(sameValue(x.base, x.sandbox) && sameValue(x.base, x.source)))
+          .map((x) => ({ ...x, conflicting: sandbox !== null && source !== null && !sameValue(x.sandbox, x.base) && !sameValue(x.source, x.base) && !sameValue(x.sandbox, x.source) }));
+        out.push({ instanceId: report.instanceId, table: t.table, key, base, sandbox, source, sandboxChange, sourceChange, columns });
+      }
+    }
+  }
+  return out;
+}
+
+// the products of 8.C's first mapping
+class GMoney { readonly cents: number; private constructor(c: number) { this.cents = c; } static cents(c: number) { return new GMoney(c); } }
+class GProduct { id: number | undefined; name: string; price: GMoney; active: boolean; constructor(id: number | undefined, name: string, price: GMoney, active: boolean) { this.id = id; this.name = name; this.price = price; this.active = active; } }
+const gmoney = converter<GMoney, number>((v) => GMoney.cents(Number(v)), (m) => m.cents);
+const gcatalog = defineMapping({
+  entities: {
+    product: {
+      source: "products", key: ["id"],
+      fields: { id: "id", name: "name", price: field("price_cents", gmoney), active: field("active", boolean01) },
+      create: (p) => new GProduct(p.id as number, p.name as string, p.price as GMoney, p.active as boolean),
+      target: { db: "catalog", table: "products" },
+      newKey: (_p, ctx) => ({ id: ctx.nextInt("catalog", "products", "id") }),
+      assignKey: (p: GProduct, key) => { p.id = Number(key.id); }
+    }
+  }
+});
+
+// 7.9's loop, as written there
+type Decision = { take: "mine" } | { take: "theirs" } | { take: "values"; values: Record<string, unknown> };
+type Decide = (conflicts: RowConflict[]) => Promise<Decision[]>;
+const blockedByConflicts = (e: unknown): e is WorkspaceOperationError =>
+  e instanceof WorkspaceOperationError && !e.partial && e.problems.length === 0 && e.reports.some((r) => r.dataConflicts.length > 0);
+function setColumn(p: GProduct, column: string, value: unknown): void {
+  if (column === "name") p.name = String(value);
+  else if (column === "price_cents") p.price = GMoney.cents(Number(value));
+  else if (column === "active") p.active = Number(value) === 1;
+}
+function applyDecision(products: GProduct[], c: RowConflict, d: Decision): void {
+  if (d.take === "theirs") return;
+  const id = Number(c.key.id);
+  let p = products.find((x) => x.id === id);
+  if (d.take === "mine" && c.sandbox === null) {
+    if (p !== undefined) products.splice(products.indexOf(p), 1);
+    return;
+  }
+  if (p === undefined) {
+    const from = (c.sandbox ?? c.base) as Record<string, unknown>;
+    p = new GProduct(id, String(from.name), GMoney.cents(Number(from.price_cents)), Number(from.active) === 1);
+    products.push(p);
+  }
+  if (d.take === "mine") {
+    for (const col of c.columns) if (!sameValue(col.sandbox, col.base)) setColumn(p, col.column, col.sandbox);
+  } else {
+    for (const [column, value] of Object.entries(d.values)) setColumn(p, column, value);
+  }
+}
+async function mergeResolvingInObjects(ws: Workspace, decide: Decide, attempts = 3): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try { await ws.mergeBack(); return; }
+    catch (error) { if (!blockedByConflicts(error) || attempt >= attempts) throw error; }
+    const preview = await ws.previewMerge({ includeRows: true, rowLimit: 1000 });
+    const conflicts = readConflicts(preview, "merge", () => ["id"]);
+    const decisions = await decide(conflicts);
+    await ws.syncFromSource({ resolutions: Object.fromEntries(preview.instances.map((r) => [r.instanceId, { default: "source" as const }])) });
+    const found = (await ws.queryInstance("catalog", "SELECT id, name, price_cents, active FROM products")) as Record<string, unknown>[];
+    const { roots, snapshot } = compose<{ product: GProduct[] }>(gcatalog, { products: found });
+    conflicts.forEach((c, i) => applyDecision(roots.product, c, decisions[i] ?? { take: "theirs" }));
+    for (const s of toSql(order(diff(gcatalog, snapshot, roots), [gcatalog]))) await ws.executeInstance(s.db, s.sql, s.params);
+    await ws.saveWork(`resolve ${conflicts.length} merge conflict(s)`);
+  }
+}
+
+const PRODUCTS = "CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL, price_cents INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1);";
+
+describe("GUIDE.md section 6 and 7.9: what conflicts, and resolving conflicts in objects", () => {
+  it("6 the conflict table: cell-level merge, same value, modify/delete, delete/delete, add/add", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "catalog.db"), {
+      schema: PRODUCTS + " INSERT INTO products VALUES (1,'a',100,1),(2,'b',200,1),(3,'c',300,1),(4,'d',400,1),(5,'e',500,1);", committer
+    });
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("catalog", file);
+      await ws.executeInstance("catalog", "UPDATE products SET price_cents = 110 WHERE id = 1"); // peer: name -> clean
+      await ws.executeInstance("catalog", "UPDATE products SET price_cents = 222 WHERE id = 2"); // peer: same value -> clean
+      await ws.executeInstance("catalog", "UPDATE products SET price_cents = 330 WHERE id = 3"); // peer: 333 -> conflict
+      await ws.executeInstance("catalog", "UPDATE products SET name = 'd2' WHERE id = 4");       // peer: delete -> conflict
+      await ws.executeInstance("catalog", "DELETE FROM products WHERE id = 5");                 // peer: delete -> clean
+      await ws.executeInstance("catalog", "INSERT INTO products VALUES (6, 'mine', 600, 1)");   // peer: other id 6 -> conflict
+      await ws.saveWork("mine");
+      await peerCommits(file, [
+        "UPDATE products SET name = 'a-peer' WHERE id = 1", "UPDATE products SET price_cents = 222 WHERE id = 2", "UPDATE products SET price_cents = 333 WHERE id = 3",
+        "DELETE FROM products WHERE id = 4", "DELETE FROM products WHERE id = 5", "INSERT INTO products VALUES (6, 'peer', 650, 1)"
+      ], "peer");
+      const preview = await ws.previewMerge({ includeRows: true });
+      const conflicts = readConflicts(preview, "merge", () => ["id"]);
+      expect(conflicts.map((c) => [c.key.id, c.sandboxChange, c.sourceChange])).toEqual([[3, "modified", "modified"], [4, "modified", "removed"], [6, "added", "added"]]);
+      const c3 = conflicts[0]!;
+      expect(c3.columns).toEqual([{ column: "price_cents", base: 300, sandbox: 330, source: 333, conflicting: true }]);
+      expect(conflicts[1]!.source).toBeNull();
+      expect(conflicts[2]!.base).toBeNull();
+      // the same conflicts from a sync preview, oriented the same way by the helper
+      const viaSync = readConflicts(await ws.previewSync({ includeRows: true }), "sync", () => ["id"]);
+      expect(viaSync.map((c) => [c.key.id, c.sandboxChange, c.sourceChange, c.columns])).toEqual(conflicts.map((c) => [c.key.id, c.sandboxChange, c.sourceChange, c.columns]));
+      // a refused mergeBack carries counts only
+      const refused = await ws.mergeBack().then(() => undefined, (e: unknown) => e);
+      expect(blockedByConflicts(refused)).toBe(true);
+      expect((refused as WorkspaceOperationError).reports[0]!.dataConflicts[0]!.rows).toBeUndefined();
+      await ws.destroy({ discard: true });
+    } catch (error) {
+      await ws.destroy({ discard: true }).catch(() => undefined);
+      throw error;
+    }
+  });
+
+  it("6 a plan takes whole rows: take sandbox reverts the peer's edit of another column of that row", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "catalog.db"), { schema: PRODUCTS + " INSERT INTO products VALUES (1,'Anvil',1000,1);", committer });
+    await inWorkspace({ catalog: file }, "price", async (ws) => {
+      await ws.executeInstance("catalog", "UPDATE products SET price_cents = 1100 WHERE id = 1");
+      await ws.saveWork("price");
+      await peerCommits(file, ["UPDATE products SET price_cents = 1200, name = 'Anvil Pro' WHERE id = 1"], "peer");
+      await ws.mergeBack({ resolutions: { catalog: { tables: { products: { rows: [{ pk: { id: 1 }, take: "sandbox" }] } } } } });
+    });
+    expect(rows(file, "main", "SELECT name, price_cents FROM products")).toEqual([{ name: "Anvil", price_cents: 1100 }]); // the peer's name is gone
+  });
+
+  it("7.9 the loop resolves column by column in objects, then merges cleanly; the peer's other changes survive", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "catalog.db"), {
+      schema: PRODUCTS + " INSERT INTO products VALUES (1,'Anvil',1000,1),(2,'Rope',200,1),(3,'Hammer',300,1),(4,'Nails',400,1),(5,'Saw',500,1);", committer
+    });
+    const seen: RowConflict[][] = [];
+    await inWorkspace({ catalog: file }, "my edits", async (ws) => {
+      const found = (await ws.queryInstance("catalog", "SELECT id, name, price_cents, active FROM products")) as Record<string, unknown>[];
+      const { roots, snapshot } = compose<{ product: GProduct[] }>(gcatalog, { products: found });
+      const byId = (id: number) => roots.product.find((p) => p.id === id)!;
+      byId(1).price = GMoney.cents(1100); byId(1).active = false;   // peer: price 1200 and a new name
+      byId(2).price = GMoney.cents(250);                              // peer: deletes it
+      byId(3).active = false;                                         // peer: changes its price (no conflict)
+      byId(4).price = GMoney.cents(4100);                             // peer: 4200
+      roots.product.splice(roots.product.indexOf(byId(5)), 1);        // peer: renames it
+      for (const s of toSql(order(diff(gcatalog, snapshot, roots), [gcatalog]))) await ws.executeInstance(s.db, s.sql, s.params);
+      await ws.saveWork("my edits");
+      await peerCommits(file, [
+        "UPDATE products SET price_cents = 1200, name = 'Anvil Pro' WHERE id = 1", "DELETE FROM products WHERE id = 2",
+        "UPDATE products SET price_cents = 333 WHERE id = 3", "UPDATE products SET price_cents = 4200 WHERE id = 4", "UPDATE products SET name = 'Saw XL' WHERE id = 5"
+      ], "peer");
+      await mergeResolvingInObjects(ws, async (conflicts) => {
+        seen.push(conflicts);
+        return conflicts.map((c): Decision => {
+          if (c.key.id === 4) return { take: "values", values: { price_cents: 4150 } };
+          if (c.key.id === 5) return { take: "theirs" };
+          return { take: "mine" };
+        });
+      });
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.map((c) => c.key.id)).toEqual([1, 2, 4, 5]);
+    expect(seen[0]![0]!.columns.map((c) => [c.column, c.conflicting])).toEqual([["name", false], ["price_cents", true], ["active", false]]);
+    expect(rows(file, "main", "SELECT id, name, price_cents, active FROM products ORDER BY id")).toEqual([
+      { id: 1, name: "Anvil Pro", price_cents: 1100, active: 0 }, // my price and my active, the peer's name
+      { id: 2, name: "Rope", price_cents: 250, active: 1 },       // deleted by the peer, restored with my price
+      { id: 3, name: "Hammer", price_cents: 333, active: 0 },     // different columns: merged by DoltLite, no conflict
+      { id: 4, name: "Nails", price_cents: 4150, active: 1 },     // a third value
+      { id: 5, name: "Saw XL", price_cents: 500, active: 1 }      // I deleted it, the peer renamed it: theirs
+    ]);
+    expect(branches(file).map((b) => b.name)).toEqual(["main"]);
+  });
+
+  it("7.9 the loop goes round again when the peer moves during the decision, and gives up after `attempts`", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "catalog.db"), { schema: PRODUCTS + " INSERT INTO products VALUES (1,'Anvil',1000,1);", committer });
+    // test seam: the peer commits right after the resolution is saved, i.e. between the sync and the next mergeBack
+    const peerAfterResolve = (ws: Workspace, times: number): void => {
+      const save = ws.saveWork.bind(ws);
+      let n = 0;
+      ws.saveWork = async (message: string) => {
+        const out = await save(message);
+        if (message.startsWith("resolve") && n < times) await peerCommits(file, [`UPDATE products SET price_cents = ${1300 + ++n} WHERE id = 1`], "peer moves again");
+        return out;
+      };
+    };
+    let rounds = 0;
+    await inWorkspace({ catalog: file }, "price", async (ws) => {
+      peerAfterResolve(ws, 1);
+      await ws.executeInstance("catalog", "UPDATE products SET price_cents = 1100 WHERE id = 1");
+      await ws.saveWork("price");
+      await peerCommits(file, ["UPDATE products SET price_cents = 1200 WHERE id = 1"], "peer 1");
+      await mergeResolvingInObjects(ws, async (conflicts) => {
+        rounds++;
+        return conflicts.map(() => ({ take: "values" as const, values: { price_cents: 1250 + rounds } }));
+      });
+    });
+    expect(rounds).toBe(2);
+    expect(rows(file, "main", "SELECT price_cents FROM products")).toEqual([{ price_cents: 1252 }]);
+
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      peerAfterResolve(ws, 10);
+      await ws.attachInstance("catalog", file);
+      await ws.executeInstance("catalog", "UPDATE products SET price_cents = 1 WHERE id = 1");
+      await ws.saveWork("again");
+      await peerCommits(file, ["UPDATE products SET price_cents = 2 WHERE id = 1"], "peer");
+      const failed = await mergeResolvingInObjects(ws, async (c) => c.map(() => ({ take: "mine" as const })), 2).then(() => undefined, (e: unknown) => e);
+      expect(blockedByConflicts(failed)).toBe(true);
+    } finally {
+      await ws.destroy({ discard: true });
+    }
+  });
+
+  it("7.9 constraint violations: no rows, sync is refused too; dolt_at_<table>(branch) finds the clash; fix, save, merge", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "catalog.db"), { schema: "CREATE TABLE products(id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL); INSERT INTO products VALUES (1, 'sku-1', 'a');", committer });
+    await inWorkspace({ catalog: file }, "new product", async (ws) => {
+      await ws.executeInstance("catalog", "INSERT INTO products VALUES (2, 'sku-9', 'mine')");
+      await ws.saveWork("new product");
+      await peerCommits(file, ["INSERT INTO products VALUES (3, 'sku-9', 'peer')"], "peer");
+      const refused = (await ws.mergeBack().then(() => undefined, (e: unknown) => e)) as WorkspaceOperationError;
+      const report = refused.reports[0]!;
+      expect(report.dataConflicts).toEqual([]);
+      expect(report.constraintViolations).toEqual([{ table: "products", count: 2 }]);
+      expect(await ws.syncFromSource().then(() => "synced", (e: unknown) => (e as WorkspaceOperationError).reports[0]!.constraintViolations.length)).toBe(1);
+      const theirs = (await ws.queryInstance("catalog", "SELECT id, sku FROM dolt_at_products(?)", [report.sourceBranch])) as { id: number; sku: string }[];
+      const mine = [{ id: 2, sku: "sku-9" }];
+      const clash = mine.filter((p) => theirs.some((t) => t.sku === p.sku && t.id !== p.id));
+      expect(clash).toEqual([{ id: 2, sku: "sku-9" }]);
+      await ws.executeInstance("catalog", "UPDATE products SET sku = ? WHERE id = ?", ["sku-10", 2]); // rename mine
+    });
+    expect(rows(file, "main", "SELECT id, sku FROM products ORDER BY id")).toEqual([{ id: 1, sku: "sku-1" }, { id: 2, sku: "sku-10" }, { id: 3, sku: "sku-9" }]);
+
+    // adopt theirs: an exact copy of their row (identical inserts merge cleanly), references moved to its key
+    await inWorkspace({ catalog: file }, "adopt", async (ws) => {
+      await ws.executeInstance("catalog", "INSERT INTO products VALUES (4, 'sku-77', 'mine')");
+      await ws.saveWork("mine");
+      await peerCommits(file, ["INSERT INTO products VALUES (90, 'sku-77', 'peer')"], "peer");
+      const [theirs] = (await ws.queryInstance("catalog", "SELECT id, sku, name FROM dolt_at_products(?) WHERE sku = ?", ["main", "sku-77"])) as { id: number; sku: string; name: string }[];
+      await ws.executeInstance("catalog", "DELETE FROM products WHERE id = 4");
+      await ws.executeInstance("catalog", "INSERT INTO products VALUES (?, ?, ?)", [theirs!.id, theirs!.sku, theirs!.name]);
+      await ws.saveWork("adopt theirs");
+      expect((await ws.previewMerge()).clean).toBe(true);
+    });
+    expect(rows(file, "main", "SELECT id, sku, name FROM products WHERE sku = 'sku-77'")).toEqual([{ id: 90, sku: "sku-77", name: "peer" }]);
+  });
+
+  it("4 standalone DoltLiteInstance: committer is recorded, commit returns the hash, status, currentBranch", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "catalog.db"), { schema: PRODUCTS, committer });
+    const hash = await peerCommits(file, ["INSERT INTO products(name, price_cents) VALUES ('x', 1)"], "peer adds x");
+    expect(hash).toMatch(/^[0-9a-z]{32,40}$/);
+    const db = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
+    try {
+      expect(await db.currentBranch()).toBe("main");
+      expect(await db.status()).toEqual([]);
+      expect(await db.query("SELECT committer, email, message FROM dolt_log LIMIT 1")).toEqual([{ committer: "Peer", email: "peer@example.invalid", message: "peer adds x" }]);
+      expect(await db.query("SELECT dolt_hashof('HEAD') AS h")).toEqual([{ h: hash }]);
+    } finally {
+      await db.close();
+    }
+  });
+});
+
+describe("GUIDE.md section 8.C: relations, as written there", () => {
+  class Product { id: number; sku: string; active: boolean; constructor(id: number, sku: string, active: boolean) { this.id = id; this.sku = sku; this.active = active; } }
+  class Line { lineNo: number; qty: number; product: Product; constructor(lineNo: number, qty: number, product: Product) { this.lineNo = lineNo; this.qty = qty; this.product = product; } }
+  class Order { id: number; status: string; lines: Line[] = []; constructor(id: number, status: string) { this.id = id; this.status = status; } }
+  class Supplier { id: string; name: string; orders = new Map<number, Order>(); constructor(id: string, name: string) { this.id = id; this.name = name; } }
+  class Tag { id: number; label: string; constructor(id: number, label: string) { this.id = id; this.label = label; } }
+  class CatalogProduct { id: number; tags = new Set<Tag>(); constructor(id: number) { this.id = id; } }
+
+  const purchasing: Mapping = defineMapping({
+    entities: {
+      product: { source: "products", key: ["id"], reference: true, fromRow: (r: Row) => new Product(Number(r.id), String(r.sku), Number(r.active) === 1) },
+      supplier: {
+        source: "suppliers", key: ["id"],
+        fromRow: (r) => new Supplier(String(r.id), String(r.name)),
+        toRows: (s: Supplier) => [{ target: { db: "partners", table: "suppliers" }, key: { id: s.id }, row: { id: s.id, name: s.name } }],
+        tables: [{ db: "partners", table: "suppliers" }]
+      },
+      order: {
+        source: "orders", key: ["id"],
+        parent: { entity: "supplier", foreignKey: { supplier_id: "id" } },
+        fromRow: (r) => new Order(Number(r.id), String(r.status)),
+        attach: (s: Supplier, o: Order) => { s.orders.set(o.id, o); },
+        children: (s: Supplier) => s.orders.values(),
+        toRows: (o: Order) => [{ target: { db: "purchasing", table: "orders" }, key: { id: o.id }, row: { id: o.id, status: o.status } }],
+        tables: [{ db: "purchasing", table: "orders" }],
+        keyOf: (o: Order) => ({ id: o.id }),
+        newKey: (_o, ctx) => ({ id: ctx.nextInt("purchasing", "orders", "id") }),
+        assignKey: (o: Order, key) => { o.id = Number(key.id); }
+      },
+      line: {
+        source: "lines", key: ["order_id", "line_no"],
+        parent: { entity: "order", foreignKey: { order_id: "id" } },
+        fromRow: (r, ctx) => new Line(Number(r.line_no), Number(r.qty), ctx.ref<Product>("product", { id: r.product_id }) as Product),
+        attach: (o: Order, l: Line) => { o.lines.push(l); },
+        children: (o: Order) => o.lines,
+        toRows: (l: Line) => [{ target: { db: "purchasing", table: "lines" }, key: { order_id: undefined, line_no: l.lineNo }, row: { line_no: l.lineNo, qty: l.qty, product_id: l.product.id } }],
+        tables: [{ db: "purchasing", table: "lines" }]
+      }
+    }
+  });
+
+  const data = () => ({
+    products: [{ id: 1, sku: "sku-1", active: 1 }, { id: 2, sku: "sku-2", active: 1 }],
+    suppliers: [{ id: "sup-1", name: "One" }, { id: "sup-2", name: "Two" }],
+    orders: [{ id: 10, supplier_id: "sup-1", status: "open" }],
+    lines: [{ order_id: 10, line_no: 1, qty: 5, product_id: 1 }, { order_id: 10, line_no: 2, qty: 1, product_id: 1 }]
+  });
+
+  it("references are shared and never written; moving, re-pointing, adding and removing children produce the right rows", () => {
+    const { roots, snapshot } = compose<{ supplier: Supplier[] }>(purchasing, data());
+    const [one, two] = roots.supplier as [Supplier, Supplier];
+    const order10 = one.orders.get(10)!;
+    expect(order10.lines[0]!.product).toBe(order10.lines[1]!.product); // one instance per key
+    order10.lines[0]!.product.sku = "changed";                           // a reference: never written
+    order10.lines[1]!.product = new Product(2, "sku-2", true);           // re-point: product_id changes
+    order10.lines.push(new Line(3, 7, order10.lines[0]!.product));       // new child: order_id from the parent
+    one.orders.delete(10); two.orders.set(10, order10);                 // move to another supplier
+    const fresh = new Order(0, "new"); fresh.id = undefined as unknown as number; two.orders.set(-1, fresh); // new order: key from newKey
+    const change = diff(purchasing, snapshot, roots);
+    const t = (table: string) => change.tables.find((x) => x.table === table);
+    expect(t("orders")!.updates).toEqual([{ key: { id: 10 }, set: { supplier_id: "sup-2" } }]);
+    expect(t("orders")!.inserts).toEqual([{ id: 11, status: "new", supplier_id: "sup-2" }]);
+    expect(t("lines")!.updates).toEqual([{ key: { order_id: 10, line_no: 2 }, set: { product_id: 2 } }]);
+    expect(t("lines")!.inserts).toEqual([{ line_no: 3, qty: 7, product_id: 1, order_id: 10 }]);
+    expect(change.tables.some((x) => x.table === "products")).toBe(false);
+    // removing a parent deletes its children too
+    const again = compose<{ supplier: Supplier[] }>(purchasing, data());
+    again.roots.supplier[0]!.orders.clear();
+    const removed = diff(purchasing, again.snapshot, again.roots);
+    expect(removed.tables.find((x) => x.table === "lines")!.deletes).toHaveLength(2);
+    expect(removed.tables.find((x) => x.table === "orders")!.deletes).toEqual([{ id: 10 }]);
+    expect(() => compose(purchasing, { ...data(), lines: undefined } as never)).toThrow(mapper.MapperError);
+  });
+
+  it("links: adding and removing a pair writes link rows; a partner outside the graph is DANGLING_REFERENCE", () => {
+    const catalog = defineMapping({
+      entities: {
+        product: { source: "products", key: ["id"], fields: { id: "id" }, create: (p) => new CatalogProduct(p.id as number), target: { db: "catalog", table: "products" } },
+        tag: { source: "tags", key: ["id"], fields: { id: "id", label: "label" }, create: (p) => new Tag(p.id as number, p.label as string), target: { db: "catalog", table: "tags" } },
+        productTags: {
+          source: "productTags", key: ["product_id", "tag_id"],
+          target: { db: "catalog", table: "product_tags" },
+          link: {
+            left: { entity: "product", foreignKey: { product_id: "id" } },
+            right: { entity: "tag", foreignKey: { tag_id: "id" } },
+            attach: (p: CatalogProduct, t: Tag) => { p.tags.add(t); },
+            pairs: (p: CatalogProduct) => p.tags
+          }
+        }
+      }
+    });
+    const rowsIn = { products: [{ id: 1 }, { id: 2 }], tags: [{ id: 1, label: "a" }, { id: 2, label: "b" }], productTags: [{ product_id: 1, tag_id: 1 }] };
+    const { roots, snapshot } = compose<{ product: CatalogProduct[]; tag: Tag[] }>(catalog, rowsIn);
+    const [p1, p2] = roots.product as [CatalogProduct, CatalogProduct];
+    const [t1, t2] = roots.tag as [Tag, Tag];
+    p1.tags.delete(t1); p2.tags.add(t2);
+    const links = diff(catalog, snapshot, roots).tables.find((x) => x.table === "product_tags")!;
+    expect(links.inserts).toEqual([{ product_id: 2, tag_id: 2 }]);
+    expect(links.deletes).toEqual([{ product_id: 1, tag_id: 1 }]);
+    roots.tag.splice(1, 1); // t2 removed from the graph, but p2 still holds it
+    const code = (() => { try { diff(catalog, snapshot, roots); return "none"; } catch (e) { return (e as mapper.MapperError).code; } })();
+    expect(code).toBe("DANGLING_REFERENCE");
+    expect(new mapper.ValidationError("no", "product", { id: 1 }).code).toBe("VALIDATION_FAILED");
+    expect(mapper.quoteIdentifier('a"b')).toBe('"a""b"');
+    expect(mapper.dependenciesOf([catalog]).length).toBeGreaterThan(0);
+  });
+});
+
+describe("GUIDE.md: claims added after the readiness review", () => {
+  type Refusal = "partial" | "conflicts" | "constraints" | "schema" | "rules" | "other";
+  function refusalOf(error: unknown): Refusal {
+    if (!(error instanceof WorkspaceOperationError)) return "other";
+    if (error.partial) return "partial";
+    if (error.problems.length > 0) return "rules";
+    if (error.reports.some((r) => r.constraintViolations.length > 0)) return "constraints";
+    if (error.reports.some((r) => r.schemaConflicts.length > 0)) return "schema";
+    if (error.reports.some((r) => r.dataConflicts.length > 0)) return "conflicts";
+    return "other";
+  }
+  async function primaryKeyOf(ws: Workspace, instanceId: string, table: string): Promise<string[]> {
+    const found = (await ws.queryInstance(instanceId, "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", [table])) as { name: string }[];
+    return found.map((r) => r.name);
+  }
+
+  it("7.9 refusalOf classifies rules, constraints and conflicts; primaryKeyOf reads composite keys; dolt_at works through an agent view", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "inv.db"), {
+      schema: "CREATE TABLE items(id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE, cost INTEGER NOT NULL); CREATE TABLE stock(warehouse_id TEXT, item_id INTEGER, n INTEGER, PRIMARY KEY (warehouse_id, item_id)); INSERT INTO items VALUES (1, 'a', 10);",
+      committer
+    });
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("inv", file);
+      expect(await primaryKeyOf(ws, "inv", "stock")).toEqual(["warehouse_id", "item_id"]);
+      await ws.executeInstance("inv", "UPDATE items SET cost = 11 WHERE id = 1");
+      await ws.executeInstance("inv", "INSERT INTO items VALUES (2, 'dup', 1)");
+      await ws.saveWork("mine");
+      expect(refusalOf(await ws.mergeBack({ validate: () => ["no"] }).then(() => undefined, (e: unknown) => e))).toBe("rules");
+      await peerCommits(file, ["UPDATE items SET cost = 12 WHERE id = 1", "INSERT INTO items VALUES (3, 'dup', 2)"], "peer");
+      expect(refusalOf(await ws.mergeBack().then(() => undefined, (e: unknown) => e))).toBe("constraints");
+      expect(await ws.agentView().queryInstance("inv", "SELECT id FROM dolt_at_items(?) WHERE sku = 'dup'", ["main"])).toEqual([{ id: 3 }]);
+      await ws.executeInstance("inv", "UPDATE items SET sku = 'dup2' WHERE id = 2");
+      await ws.saveWork("rename");
+      expect(refusalOf(await ws.mergeBack().then(() => undefined, (e: unknown) => e))).toBe("conflicts");
+      expect(refusalOf(new Error("x"))).toBe("other");
+    } finally {
+      await ws.destroy({ discard: true });
+    }
+  });
+
+  it("8.C/8.D a unique value moving between rows needs the deletes first; a key change is delete + insert; leaving a column out never writes it", async () => {
+    class Item { id: number | undefined; sku: string; constructor(id: number | undefined, sku: string) { this.id = id; this.sku = sku; } }
+    class Level { item: Item; n: number; constructor(item: Item, n: number) { this.item = item; this.n = n; } }
+    class Wh { id: string; levels: Level[] = []; constructor(id: string) { this.id = id; } }
+    const inv = defineMapping({
+      entities: {
+        item: { source: "items", key: ["id"], fields: { id: "id", sku: "sku" }, create: (p) => new Item(p.id as number, p.sku as string), target: { db: "inv", table: "items" },
+                newKey: (_i, ctx) => ({ id: ctx.nextInt("inv", "items", "id") }), assignKey: (i: Item, k) => { i.id = Number(k.id); } },
+        wh: { source: "whs", key: ["id"], fields: { id: "id" }, create: (p) => new Wh(p.id as string), target: { db: "inv", table: "whs" } },
+        level: {
+          source: "stock", key: ["warehouse_id", "item_id"], parent: { entity: "wh", foreignKey: { warehouse_id: "id" } },
+          fromRow: (r, ctx) => new Level(ctx.ref<Item>("item", { id: r.item_id }) as Item, Number(r.n)),
+          attach: (w: Wh, l: Level) => { w.levels.push(l); }, children: (w: Wh) => w.levels,
+          toRows: (l: Level) => [{ target: { db: "inv", table: "stock" }, key: { warehouse_id: undefined, item_id: l.item.id }, row: { item_id: l.item.id, n: l.n } }],
+          tables: [{ db: "inv", table: "stock" }]
+        }
+      }
+    });
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "inv.db"), {
+      schema: "CREATE TABLE items(id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE, hidden TEXT NOT NULL DEFAULT 'h'); CREATE TABLE whs(id TEXT PRIMARY KEY); CREATE TABLE stock(warehouse_id TEXT, item_id INTEGER, n INTEGER, PRIMARY KEY (warehouse_id, item_id));" +
+        " INSERT INTO items(id, sku, hidden) VALUES (1, 'a', 'secret'), (41, 'sku-9', 'mine'); INSERT INTO whs VALUES ('w1'); INSERT INTO stock VALUES ('w1', 41, 5);",
+      committer
+    });
+    await inWorkspace({ inv: file }, "adopt", async (ws) => {
+      const read = async () => compose<{ item: Item[]; wh: Wh[] }>(inv, {
+        items: (await ws.queryInstance("inv", "SELECT id, sku FROM items")) as Row[], whs: (await ws.queryInstance("inv", "SELECT id FROM whs")) as Row[],
+        stock: (await ws.queryInstance("inv", "SELECT * FROM stock")) as Row[]
+      });
+      const { roots, snapshot } = await read();
+      const mine = roots.item.find((i) => i.sku === "sku-9")!;
+      const adopted = new Item(900, "sku-9");
+      roots.item.splice(roots.item.indexOf(mine), 1, adopted);
+      roots.wh[0]!.levels[0]!.item = adopted;
+      roots.item.find((i) => i.id === 1)!.sku = "a2";
+      const change = diff(inv, snapshot, roots);
+      const stock = change.tables.find((t) => t.table === "stock")!;
+      expect(stock.inserts).toEqual([{ item_id: 900, n: 5, warehouse_id: "w1" }]);
+      expect(stock.deletes).toEqual([{ warehouse_id: "w1", item_id: 41 }]);
+      const steps = order(change, [inv]);
+      await expect((async () => { for (const s of toSql(steps)) await ws.executeInstance(s.db, s.sql, s.params); })()).rejects.toThrow(/UNIQUE/);
+      const first = steps.filter((s) => s.op === "delete" && s.db === "inv" && s.table === "items");
+      for (const s of toSql([...first, ...steps.filter((s) => !first.includes(s))])) await ws.executeInstance(s.db, s.sql, s.params);
+      // a second round needs a fresh snapshot: re-diffing against the old one repeats the insert
+      await expect((async () => { for (const s of toSql(order(diff(inv, snapshot, roots), [inv]))) await ws.executeInstance(s.db, s.sql, s.params); })()).rejects.toThrow();
+      const fresh = await read();
+      expect(isEmptyChange(diff(inv, fresh.snapshot, fresh.roots))).toBe(true);
+    });
+    expect(rows(file, "main", "SELECT id, sku, hidden FROM items ORDER BY id")).toEqual([{ id: 1, sku: "a2", hidden: "secret" }, { id: 900, sku: "sku-9", hidden: "h" }]);
+    expect(rows(file, "main", "SELECT * FROM stock")).toEqual([{ warehouse_id: "w1", item_id: 900, n: 5 }]);
+  });
+
+  it("8.C the import mapping: known sku -> update of the price only, new sku -> insert; `known` keeps ids apart across change sets", () => {
+    interface PriceItem { sku: string; name: string; price: number }
+    const importMapping = defineMapping({
+      entities: {
+        priceItem: {
+          source: "products", key: ["id"],
+          fromRow: (r): PriceItem => ({ sku: String(r.sku), name: String(r.name), price: Number(r.price_cents) / 100 }),
+          toRows: (item: PriceItem, ctx) => {
+            const known = ctx.find("catalog", "products", { sku: item.sku });
+            const cents = Math.round(item.price * 100);
+            if (known !== undefined) return [{ target: { db: "catalog", table: "products" }, key: { id: known.id }, row: { id: known.id, price_cents: cents } }];
+            return [{ target: { db: "catalog", table: "products" }, key: { id: undefined }, row: { id: undefined, sku: item.sku, name: item.name, price_cents: cents, active: 1 } }];
+          },
+          tables: [{ db: "catalog", table: "products" }],
+          newKey: (_item, ctx) => ({ id: ctx.nextInt("catalog", "products", "id") }),
+          validate: (item: PriceItem) => { if (!(item.price >= 0)) throw new Error(`bad price for ${item.sku}`); }
+        }
+      }
+    });
+    const rowsRead = [{ id: 1, sku: "s1", name: "a", price_cents: 100, active: 1 }];
+    const graphChanges: ChangeSet = { version: 1, tables: [{ db: "catalog", table: "products", keyColumns: ["id"], inserts: [{ id: 2, sku: "s2", name: "b", price_cents: 5, active: 1 }], updates: [], deletes: [] }] };
+    const existing = rowsRead.map((r) => ({ target: { db: "catalog", table: "products" }, key: { id: r.id }, row: r }));
+    const parsedItems: PriceItem[] = [{ sku: "s1", name: "ignored", price: 1.5 }, { sku: "s3", name: "c", price: 2 }];
+    const imported = diff(importMapping, undefined, { priceItem: parsedItems }, { existing, known: mapper.rowsInserted(graphChanges) });
+    const t = mapper.tableOf(imported, "catalog", "products")!;
+    expect(t.updates).toEqual([{ key: { id: 1 }, set: { price_cents: 150 } }]);
+    expect(t.inserts).toEqual([{ id: 3, sku: "s3", name: "c", price_cents: 200, active: 1 }]);
+    expect(mapper.countChanges(merge([graphChanges, imported]))).toEqual({ inserts: 2, updates: 1, deletes: 0 });
+    const clash = diff(importMapping, undefined, { priceItem: parsedItems }, { existing }); // without known: id 2 again
+    expect(() => merge([graphChanges, clash])).toThrow(mapper.ChangeSetConflictError);
+  });
+
+  it("12 compactDatabase changes no head and no table hash", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "a.db"), { schema: "CREATE TABLE audit_log(id INTEGER PRIMARY KEY, note TEXT); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) INSERT INTO audit_log(id, note) SELECT i, 'note ' || i FROM n;", committer });
+    const read = async () => { const db = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" }); try { return await db.query("SELECT dolt_hashof('HEAD') AS head, dolt_hashof_table('audit_log') AS h, (SELECT count(*) FROM audit_log) AS n"); } finally { await db.close(); } };
+    const before = await read();
+    await compactDatabase(file);
+    expect(await read()).toEqual(before);
+    expect((before[0] as { n: number }).n).toBe(5000);
+  });
+});
+
+const isEmptyChange = (cs: ChangeSet): boolean => mapper.isEmpty(cs);
+
+describe("GUIDE.md: claims added for the exhaustive example", () => {
+  it("8.C converters: the table's semantics, nullable on read, write skips the converter for null", () => {
+    const codeOf = (fn: () => unknown) => { try { fn(); return "none"; } catch (e) { return (e as mapper.MapperError).code; } };
+    expect(mapper.boolean01.read(1n)).toBe(true);
+    expect(mapper.isoDate.read("2026-01-02T00:00:00.000Z").toISOString()).toBe("2026-01-02T00:00:00.000Z");
+    expect(codeOf(() => mapper.isoDate.read(null))).toBe("INVALID_VALUE");
+    expect(mapper.nullable(mapper.isoDate).read(null)).toBeNull();
+    expect(mapper.jsonText.write({ b: 1, a: 2 })).toBe('{"b":1,"a":2}');
+    const status = mapper.enumOf(["draft", "sent"] as const);
+    expect(codeOf(() => status.read("lost"))).toBe("INVALID_VALUE");
+    expect(mapper.exactInteger.read(9007199254740993n)).toBe(9007199254740993n);
+    expect(mapper.exactInteger.write(5n)).toBe(5);
+    expect(mapper.exactInteger.write(9007199254740993n)).toBe(9007199254740993n);
+    const b = new Uint8Array([1, 2]);
+    expect(mapper.bytes.read(b)).not.toBe(b);
+    const m = defineMapping({ entities: { x: { source: "xs", key: ["id"], fields: { id: "id", due: field("due", mapper.nullable(mapper.isoDate)) }, target: { db: "d", table: "xs" } } } });
+    const { roots, snapshot } = compose<{ x: { id: number; due: Date | null }[] }>(m, { xs: [{ id: 1, due: null }, { id: 2, due: "2026-01-01T00:00:00.000Z" }] });
+    roots.x[1]!.due = null;
+    expect(diff(m, snapshot, roots).tables[0]!.updates).toEqual([{ key: { id: 2 }, set: { due: null } }]);
+  });
+
+  it("8.C isoDate writes the toISOString form (unedited objects never look changed); visit order: an owner declared after its users gives MISSING_KEY", () => {
+    const m = defineMapping({ entities: { o: { source: "os", key: ["id"], fields: { id: "id", at: field("at", mapper.isoDate) }, target: { db: "d", table: "os" } } } });
+    const dateOnly = compose<{ o: unknown[] }>(m, { os: [{ id: 1, at: "2026-01-05" }] });
+    expect(mapper.isEmpty(diff(m, dateOnly.snapshot, dateOnly.roots))).toBe(true); // the snapshot goes through the same write path
+    (dateOnly.roots.o[0] as { at: Date }).at = new Date("2026-03-01T00:00:00.000Z");
+    expect(diff(m, dateOnly.snapshot, dateOnly.roots).tables[0]!.updates).toEqual([{ key: { id: 1 }, set: { at: "2026-03-01T00:00:00.000Z" } }]);
+    const full = compose<{ o: unknown[] }>(m, { os: [{ id: 1, at: "2026-01-05T00:00:00.000Z" }] });
+    expect(mapper.isEmpty(diff(m, full.snapshot, full.roots))).toBe(true);
+
+    class It { id: number | undefined; constructor(id: number | undefined) { this.id = id; } }
+    class Lv { item: It; constructor(item: It) { this.item = item; } }
+    class W { id: string; levels: Lv[] = []; constructor(id: string) { this.id = id; } }
+    const def = (itemFirst: boolean) => {
+      const item = { source: "items", key: ["id"], fields: { id: "id" }, create: (p: Record<string, unknown>) => new It(p.id as number), target: { db: "d", table: "items" },
+        newKey: (_i: unknown, ctx: { nextInt(db: string, t: string, c: string): number }) => ({ id: ctx.nextInt("d", "items", "id") }), assignKey: (i: It, k: Record<string, unknown>) => { i.id = Number(k.id); } };
+      const wh = { source: "whs", key: ["id"], fields: { id: "id" }, create: (p: Record<string, unknown>) => new W(p.id as string), target: { db: "d", table: "whs" } };
+      const level = { source: "stock", key: ["warehouse_id", "item_id"], parent: { entity: "wh", foreignKey: { warehouse_id: "id" } },
+        fromRow: (r: Row, ctx: { ref<T>(e: string, k: Record<string, unknown>): T | undefined }) => new Lv(ctx.ref<It>("item", { id: r.item_id }) as It),
+        attach: (w: W, l: Lv) => { w.levels.push(l); }, children: (w: W) => w.levels,
+        toRows: (l: Lv) => [{ target: { db: "d", table: "stock" }, key: { warehouse_id: undefined, item_id: l.item.id }, row: { item_id: l.item.id } }], tables: [{ db: "d", table: "stock" }] };
+      return defineMapping({ entities: itemFirst ? { item, wh, level } : { wh, item, level } } as never);
+    };
+    const run = (itemFirst: boolean) => {
+      const mm = def(itemFirst);
+      const { roots, snapshot } = compose<{ item: It[]; wh: W[] }>(mm, { items: [{ id: 1 }], whs: [{ id: "w" }], stock: [] });
+      const fresh = new It(undefined);
+      roots.item.push(fresh);
+      roots.wh[0]!.levels.push(new Lv(fresh));
+      try { return diff(mm, snapshot, roots).tables.find((t) => t.table === "stock")!.inserts; } catch (e) { return (e as mapper.MapperError).code; }
+    };
+    expect(run(true)).toEqual([{ item_id: 2, warehouse_id: "w" }]);
+    expect(run(false)).toBe("MISSING_KEY");
+  });
+
+  it("4/6 ws.diff lists only the sandbox's own changes; a dirty source does not stop a sync; a standalone merge commits and returns success", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "a.db"), { schema: "CREATE TABLE p(id INTEGER PRIMARY KEY, n INTEGER); CREATE TABLE q(id INTEGER PRIMARY KEY); INSERT INTO p VALUES (1, 1), (2, 2);", committer });
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("x", file);
+      await ws.executeInstance("x", "UPDATE p SET n = 10 WHERE id = 1");
+      await ws.saveWork("mine");
+      await peerCommits(file, ["UPDATE p SET n = 20 WHERE id = 2", "INSERT INTO q VALUES (1)"], "peer");
+      expect((await ws.diff()).flatMap((d) => d.tables.map((t) => t.name))).toEqual(["p"]);
+      const dirty = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
+      try { await dirty.execute("UPDATE p SET n = 30 WHERE id = 2"); } finally { await dirty.close(); }
+      await ws.syncFromSource();
+      expect(await ws.queryInstance("x", "SELECT n FROM p WHERE id = 2")).toEqual([{ n: 20 }]); // committed work only
+    } finally {
+      await ws.destroy({ discard: true });
+    }
+    const admin = new DoltLiteInstance(file, doltliteAdapter, { branch: "main", committer });
+    try {
+      await admin.add(); await admin.commit("the dirty edit, committed by its owner");
+      await admin.branch("staging");
+      await admin.checkout("staging");
+      await admin.execute("UPDATE p SET n = 99 WHERE id = 1"); await admin.add(); await admin.commit("on staging");
+      await admin.checkout("main");
+      expect(await admin.merge("staging")).toEqual({ success: true });
+      expect(await admin.status()).toEqual([]);
+    } finally {
+      await admin.close();
+    }
+    expect(rows(file, "main", "SELECT n FROM p ORDER BY id")).toEqual([{ n: 99 }, { n: 30 }]);
+  });
+
+  it("8.C scope complete: every existing row no object produced is deleted", () => {
+    const m = defineMapping({ entities: { wh: { source: "whs", key: ["id"], fields: { id: "id", name: "name" }, target: { db: "inv", table: "warehouses" } } } });
+    const existing = [{ id: "wh-north", name: "North" }, { id: "wh-old", name: "Old" }].map((r) => ({ target: { db: "inv", table: "warehouses" }, key: { id: r.id }, row: r }));
+    const list = [{ id: "wh-north", name: "North!" }, { id: "wh-west", name: "West" }];
+    const t = diff(m, undefined, { wh: list }, { existing, scope: "complete" }).tables[0]!;
+    expect([t.inserts, t.updates, t.deletes]).toEqual([[{ id: "wh-west", name: "West" }], [{ key: { id: "wh-north" }, set: { name: "North!" } }], [{ id: "wh-old" }]]);
+  });
+
+  it("5/12 values: unsafe integers are bigint, BLOBs Uint8Array, toJsonValue encodes them; a staging source branch", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "a.db"), { schema: "CREATE TABLE p(id INTEGER PRIMARY KEY, big INTEGER, img BLOB); INSERT INTO p VALUES (1, 9007199254740993, x'0102');", committer });
+    const db = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
+    try { await db.branch("staging"); } finally { await db.close(); }
+    await inWorkspace({ a: file }, "staging", async (ws) => {
+      const found = (await ws.queryInstance("a", "SELECT big, img FROM p")) as { big: bigint; img: Uint8Array }[];
+      expect(found[0]!.big).toBe(9007199254740993n);
+      expect(found[0]!.img).toBeInstanceOf(Uint8Array);
+      expect(lib.toJsonValue(found)).toEqual([{ big: "9007199254740993", img: { $base64: "AQI=" } }]);
+      await ws.executeInstance("a", "INSERT INTO p(id, big) VALUES (2, ?)", [9007199254740995n]);
+    });
+    const ws = new Workspace({ committer }); // no default source branch: the instance names it
+    await ws.attachInstance("a", file, { sourceBranch: "staging" });
+    await ws.executeInstance("a", "UPDATE p SET big = 7 WHERE id = 1");
+    await ws.saveWork("on staging");
+    await ws.mergeBack();
+    await ws.destroy();
+    expect(rows(file, "staging", "SELECT big FROM p WHERE id = 1")).toEqual([{ big: 7 }]);
+    expect(rows(file, "main", "SELECT count(*) AS n FROM p WHERE id = 2")).toEqual([{ n: 1 }]);
+  });
+
+  it("12 schema merges: different columns clean, same column different definition is a schemaConflict, fixed by undo + redo; the migration snippet is idempotent", async () => {
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "orders.db"), {
+      schema: "CREATE TABLE schema_version(v INTEGER PRIMARY KEY); CREATE TABLE order_lines(id INTEGER PRIMARY KEY, qty INTEGER); INSERT INTO order_lines VALUES (1, 1);", committer
+    });
+    const migrate = async (ws: Workspace) => {
+      const [{ v }] = (await ws.queryInstance("orders", "SELECT coalesce(max(v), 1) AS v FROM schema_version")) as [{ v: number }];
+      if (v < 2) await ws.executeInstance("orders", "ALTER TABLE order_lines ADD COLUMN note TEXT NOT NULL DEFAULT ''; INSERT INTO schema_version(v) VALUES (2);");
+    };
+    await inWorkspace({ orders: file }, "v2", migrate);
+    await inWorkspace({ orders: file }, "v2 again", migrate); // nothing to do
+    expect(rows(file, "main", "SELECT v FROM schema_version")).toEqual([{ v: 2 }]);
+
+    const ws = new Workspace({ defaultSourceBranch: "main", committer });
+    try {
+      await ws.attachInstance("orders", file);
+      await ws.executeInstance("orders", "ALTER TABLE order_lines ADD COLUMN memo TEXT NOT NULL DEFAULT ''; UPDATE order_lines SET qty = 5, memo = 'm' WHERE id = 1");
+      await ws.saveWork("mine");
+      await peerCommits(file, ["ALTER TABLE order_lines ADD COLUMN memo INTEGER"], "peer");
+      const refused = (await ws.mergeBack().then(() => undefined, (e: unknown) => e)) as WorkspaceOperationError;
+      expect(refused.reports[0]!.schemaConflicts[0]!.description).toContain("different definitions");
+      expect(await ws.syncFromSource().then(() => "ok", () => "refused")).toBe("refused");
+      await ws.executeInstance("orders", "ALTER TABLE order_lines DROP COLUMN memo");
+      await ws.saveWork("undo my column");
+      await ws.mergeBack();
+      await ws.syncFromSource();
+      await ws.executeInstance("orders", "ALTER TABLE order_lines ADD COLUMN remark TEXT NOT NULL DEFAULT ''; UPDATE order_lines SET remark = 'm' WHERE id = 1");
+      await ws.saveWork("redo");
+      await ws.mergeBack();
+      await ws.destroy();
+    } catch (error) {
+      await ws.destroy({ discard: true }).catch(() => undefined);
+      throw error;
+    }
+    expect(rows(file, "main", "SELECT id, qty, note, memo, remark FROM order_lines")).toEqual([{ id: 1, qty: 5, note: "", memo: null, remark: "m" }]);
+  });
+
+  it("13 hints: a second workspace's save gives sandbox-overlap, its merge source-moved; 7.9 policy plan, SOURCE_DIRTY and force", async () => {
+    const { enableHints } = await import("../../src/hints/index.js");
+    const dir = makeTempDir("dlw-guide-");
+    const file = await createDatabase(path.join(dir, "inv.db"), { schema: "CREATE TABLE stock(id INTEGER PRIMARY KEY, n INTEGER); CREATE TABLE items(id INTEGER PRIMARY KEY, cost INTEGER); INSERT INTO stock VALUES (1, 1); INSERT INTO items VALUES (1, 10);", committer });
+    const a = new Workspace({ defaultSourceBranch: "main", committer });
+    const b = new Workspace({ defaultSourceBranch: "main", committer: { name: "Colleague" } });
+    try {
+      await a.attachInstance("inventory", file);
+      await b.attachInstance("inventory", file);
+      const hints = enableHints(a);
+      const kinds: string[][] = [];
+      hints.on("conflict-risk", (list) => kinds.push(list.map((h) => `${h.kind}/${h.level}`)));
+      await a.executeInstance("inventory", "UPDATE stock SET n = 2 WHERE id = 1; UPDATE items SET cost = 11 WHERE id = 1");
+      await a.saveWork("a");
+      await b.executeInstance("inventory", "UPDATE stock SET n = 3 WHERE id = 1; UPDATE items SET cost = 12 WHERE id = 1");
+      const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10)); };
+      await b.saveWork("b");
+      await until(() => kinds.length > 0);
+      expect(kinds.at(-1)).toContain("sandbox-overlap/row");
+      await b.mergeBack();
+      await until(() => kinds.some((k) => k.includes("source-moved/row")));
+      expect(kinds.at(-1)).toContain("source-moved/row");
+      hints.stop();
+      await b.destroy();
+      // policy: stock by rule (sandbox), the rest from the source; then my item cost re-applied would be the question in 7.9
+      await a.syncFromSource({ resolutions: { inventory: { default: "source", tables: { stock: "sandbox" } } } });
+      expect(await a.queryInstance("inventory", "SELECT (SELECT n FROM stock) AS n, (SELECT cost FROM items) AS cost")).toEqual([{ n: 2, cost: 12 }]);
+      // SOURCE_DIRTY: a colleague leaves uncommitted edits on main
+      const p = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
+      await p.execute("UPDATE items SET cost = 13 WHERE id = 1");
+      await p.close();
+      expect((await a.status())[0]!.sourceDirty).toBe(true);
+      expect(await a.mergeBack().then(() => "merged", (e: unknown) => (e as LibraryError).code)).toBe("SOURCE_DIRTY");
+      const p2 = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
+      await p2.add(); await p2.commit("finally committed"); await p2.close();
+      // force: the sandbox wins every conflicting row
+      await a.executeInstance("inventory", "UPDATE items SET cost = 99 WHERE id = 1");
+      await a.saveWork("mine wins");
+      await a.mergeBack({ force: true });
+      await a.destroy();
+    } catch (error) {
+      await b.destroy({ discard: true }).catch(() => undefined);
+      await a.destroy({ discard: true }).catch(() => undefined);
+      throw error;
+    }
+    expect(rows(file, "main", "SELECT (SELECT n FROM stock) AS n, (SELECT cost FROM items) AS cost")).toEqual([{ n: 2, cost: 99 }]);
   });
 });
 
