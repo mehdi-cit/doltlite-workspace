@@ -1,0 +1,39 @@
+{
+  "mergeError": "Merge has 2 conflict(s). Resolve and then commit with dolt_commit.",
+  "conflictsTColumns": [
+    "from_root_ish",
+    "base_id",
+    "base_v",
+    "base_diff_type",
+    "our_id",
+    "our_v",
+    "our_diff_type_1",
+    "our_diff_type",
+    "their_id",
+    "their_v",
+    "their_diff_type_1",
+    "their_diff_type",
+    "dolt_conflict_id"
+  ],
+  "conflictsKColumns": [
+    "from_root_ish",
+    "base_a",
+    "base_b",
+    "our_a",
+    "our_b",
+    "our_diff_type",
+    "their_a",
+    "their_b",
+    "their_diff_type",
+    "dolt_conflict_id"
+  ],
+  "removedRowDiffTypes": [
+    {
+      "our": "modified",
+      "their": "removed"
+    }
+  ],
+  "keylessConflicts": {
+    "c": 1
+  }
+}

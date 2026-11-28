@@ -1,0 +1,7 @@
+{
+  "platform": "win32",
+  "path": "dir with space and @, file name with @ and space",
+  "branchNames": [
+    "ws-feature/x@y"
+  ]
+}

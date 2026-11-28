@@ -1,0 +1,5 @@
+{
+  "platform": "win32",
+  "dirtyInUsePeerProcess": "branch has uncommitted changes; use --force to delete it",
+  "cleanInUsePeerProcess": "deleted"
+}

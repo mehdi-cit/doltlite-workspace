@@ -1,0 +1,15 @@
+{
+  "topTwoCommits": [
+    {
+      "message": "Merge ws-a into main",
+      "committer": "Agent One",
+      "email": "agent.one@example.invalid"
+    },
+    {
+      "message": "agent commit",
+      "committer": "Agent One",
+      "email": "agent.one@example.invalid"
+    }
+  ],
+  "badKey": "unknown config key (valid: user.name, user.email)"
+}

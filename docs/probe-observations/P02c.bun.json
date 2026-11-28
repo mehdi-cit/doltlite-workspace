@@ -1,0 +1,5 @@
+{
+  "queryOnlyAfterExplainPragmaAssign": 1,
+  "busyTimeoutAfterPrepareOnly": 777,
+  "tableValuedWithArg": "too many arguments on pragma_query_only() - max 0"
+}

@@ -1,0 +1,15 @@
+{
+  "statusRows": [
+    {
+      "table_name": "brand_new",
+      "staged": 0,
+      "status": "new table"
+    },
+    {
+      "table_name": "t",
+      "staged": 0,
+      "status": "modified"
+    }
+  ],
+  "commitWithNothingStagedNoSkip": "nothing to commit, working tree clean (use dolt_add to stage changes)"
+}

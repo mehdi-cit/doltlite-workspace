@@ -1,0 +1,9 @@
+{
+  "otherBranchPeer": "no error",
+  "sameBranchPeer": {
+    "message": "database is locked",
+    "errcode": 517,
+    "errstr": "database is locked",
+    "code": "ERR_SQLITE_ERROR"
+  }
+}

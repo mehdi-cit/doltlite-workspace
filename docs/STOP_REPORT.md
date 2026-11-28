@@ -1,5 +1,7 @@
 # STOP REPORT: Probe P02 (GATE) failed: the driver has no `setAuthorizer`
 
+> **RESOLVED.** The user chose option 2 (redesign the guard). Probing showed the `createFunction` variant 2(b) does not work (the built-in still runs, P02e), so the guard was built on `EXPLAIN` bytecode inspection instead of a text scan: see `docs/GUARD_DESIGN.md`, `docs/PROBE_RESULTS.md` (P02a to P02f) and `docs/DEVIATIONS.md` item 1. This file is kept as history.
+
 PROMPT.md section 4: "Probe P2 fails: the driver has no `setAuthorizer`, or the authorizer is not called for `dolt_*` functions. The execution guard depends on it (spec test 28, D26)."
 
 ## What I ran

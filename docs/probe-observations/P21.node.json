@@ -1,0 +1,30 @@
+{
+  "conflictTableColumns": [
+    "from_root_ish",
+    "base_id",
+    "base_v",
+    "our_id",
+    "our_v",
+    "our_diff_type",
+    "their_id",
+    "their_v",
+    "their_diff_type",
+    "dolt_conflict_id"
+  ],
+  "firstConflictRow": {
+    "from_root_ish": "7b17bbf19b25cd4d7eb4a05edebbdc4c34d26d2a",
+    "base_id": 1,
+    "base_v": "base",
+    "our_id": 1,
+    "our_v": "main",
+    "our_diff_type": "modified",
+    "their_id": 1,
+    "their_v": "ws",
+    "their_diff_type": "modified",
+    "dolt_conflict_id": "<bytes>"
+  },
+  "diffTypes": [
+    "modified",
+    "modified"
+  ]
+}

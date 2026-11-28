@@ -1,0 +1,6 @@
+{
+  "dirtyMergeError": "uncommitted changes would be stomped by merge: t",
+  "isMerging": 0,
+  "abortError": null,
+  "inTransactionAfterAbort": null
+}

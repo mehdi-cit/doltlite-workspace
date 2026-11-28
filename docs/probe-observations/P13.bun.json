@@ -1,0 +1,7 @@
+{
+  "platform": "win32",
+  "readerSeesUncommitted": true,
+  "writerBlockedByReader": false,
+  "deleteDirtyBranchWithReader": "branch has uncommitted changes; use --force to delete it",
+  "deleteCleanBranchWithReader": "deleted"
+}

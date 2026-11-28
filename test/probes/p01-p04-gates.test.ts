@@ -57,19 +57,6 @@ describe("[P01] GATE: dolt_merge('--no-ff','--no-commit') inside BEGIN IMMEDIATE
   }
 });
 
-describe("[P02] GATE: authorizer support", () => {
-  it("[P02] DatabaseSync exposes setAuthorizer", () => {
-    const dir = makeTempDir();
-    const file = createDoltliteDb(dir, "a.db", { schema: SCHEMA });
-    const db = openDb(file, "main");
-    try {
-      expect(typeof (db as unknown as { setAuthorizer?: unknown }).setAuthorizer).toBe("function");
-    } finally {
-      db.close();
-    }
-  });
-});
-
 describe("[P03] GATE: BEGIN IMMEDIATE takes the write lock at once", () => {
   it("[P03] a write on another connection (other branch, same file) fails busy immediately", () => {
     const file = setup("INSERT INTO t VALUES (10,'ws');");

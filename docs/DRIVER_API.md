@@ -25,12 +25,14 @@ Evidence: `node_modules/@dolthub/doltlite/{package.json,index.d.ts,index.js,src/
 - `exec(sql)`, `prepare(sql)`, `close()`, `createFunction(name, fn)`.
 - **The transaction flag is `inTransaction`** (getter), not `isTransaction`. The adapter will map it. Observed `true` after `BEGIN IMMEDIATE`.
 - Convenience methods `doltCommit`, `doltBranch`, `doltCheckout`, `doltMerge`, and so on exist. The library does not use them (spec: SQL functions only).
-- **`setAuthorizer` does NOT exist.** `typeof db.setAuthorizer` is `"undefined"` on Node and Bun, and no authorizer constants (`SQLITE_OK`, `SQLITE_DENY`, `SQLITE_FUNCTION`, ...) are exported. Complete prototype member list: exec, prepare, close, open, location, createFunction, isOpen, inTransaction, doltCommit, doltBranch, doltCheckout, doltMerge, doltReset, doltStatus, doltLog, doltBranches, doltActiveBranch, doltAdd, doltDiff, doltHashOf, doltVersion, doltTag, doltTags, doltHistoryOf, doltBlameOf, doltCherryPick, doltRevert. `src/database.cpp:420-447` registers exactly these, and `grep -i authoriz` over `src/`, `index.d.ts` and the README finds nothing. See `STOP_REPORT.md`.
+- **`setAuthorizer` does NOT exist.** `typeof db.setAuthorizer` is `"undefined"` on Node and Bun, and no authorizer constants (`SQLITE_OK`, `SQLITE_DENY`, `SQLITE_FUNCTION`, ...) are exported. Complete prototype member list: exec, prepare, close, open, location, createFunction, isOpen, inTransaction, doltCommit, doltBranch, doltCheckout, doltMerge, doltReset, doltStatus, doltLog, doltBranches, doltActiveBranch, doltAdd, doltDiff, doltHashOf, doltVersion, doltTag, doltTags, doltHistoryOf, doltBlameOf, doltCherryPick, doltRevert. `src/database.cpp:420-447` registers exactly these, and `grep -i authoriz` over `src/`, `index.d.ts` and the README finds nothing. Resolution: `GUARD_DESIGN.md` (bytecode guard).
+- **Extra facts used by the guard:** `EXPLAIN <sql>` returns rows `{addr, opcode, p1..p5, p4, comment}`; function calls are `Function` opcodes with `p4 = "name(argc)"`. PRAGMA assignments run at prepare time. See `PROBE_RESULTS.md` P02a to P02f.
 
 ## Error shape
 - Errors are `Error` objects with own properties `code` (always `"ERR_SQLITE_ERROR"`), `errcode` (SQLite result code, number), `errstr` (SQLite's text for the code), `operation` (for example `"prepare"`), plus `message` (the engine text).
+- Busy snapshot (same-branch peer commit): `errcode: 517`, message `database is locked` (P12).
 - Busy: `errcode: 5`, `errstr: "database is locked"`, `message: "database is locked"`. Observed with a peer holding `BEGIN IMMEDIATE`.
-- Retry classification must therefore use `errcode` (5 = BUSY), not `code`. No extended code is exposed. How `SQLITE_BUSY_SNAPSHOT` looks is for P12 (not yet probed).
+- Retry classification must therefore use `errcode` (5 = BUSY), not `code`. The extended code IS exposed through `errcode` (517 for busy-snapshot).
 - Generic error example: `errcode: 1`, `errstr: "SQL logic error"`, `message: "no such function: nosuchfn"`, `operation: "prepare"`.
 
 ## `binPath()`
@@ -42,5 +44,5 @@ Returns the absolute path of the bundled CLI (`doltlite.exe` on Windows). Not ye
 
 ## Engine floors (provisional)
 - Node `>=22.12.0` (PROMPT 5.3). The driver itself allows `>=18`.
-- Bun `>=1.1.0` is a placeholder; tested on 1.4.5 only. To settle after the gate decision.
+- Bun `>=1.4.5`: the only version tested; the driver declares no Bun engine.
 - Peer dependency pinned to `0.51.15`, the only version tested.

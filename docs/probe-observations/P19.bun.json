@@ -1,0 +1,9 @@
+{
+  "insert": "attempt to write a readonly database",
+  "commit": "attempt to write a readonly database",
+  "branch": "attempt to write a readonly database",
+  "add": "attempt to write a readonly database",
+  "tag": "attempt to write a readonly database",
+  "merge": "attempt to write a readonly database",
+  "reset": "attempt to write a readonly database"
+}

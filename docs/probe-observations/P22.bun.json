@@ -1,0 +1,9 @@
+{
+  "plainNumberType": "number",
+  "plainValue": "9007199254740992",
+  "bigType": "bigint",
+  "bigValue": "9007199254740993",
+  "smallWithBigMode": "bigint",
+  "blobType": "[object Uint8Array]",
+  "blobIsUint8Array": true
+}
