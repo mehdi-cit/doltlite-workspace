@@ -1,3 +1,9 @@
 node_modules
 dist
 coverage
+
+# local tooling and scratch notes
+.mcp.json
+.serena/
+prompt.txt
+design/doltlite-docs/
