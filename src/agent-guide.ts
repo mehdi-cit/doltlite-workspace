@@ -61,7 +61,7 @@ NOT_ALLOWED_IN_WORKSPACE:
   such as the log, status and diff tables is fine.
 - writes to the dolt_nonlocal_tables table and to the per-table workspace, conflict and
   constraint-violation tables.
-- ATTACH and DETACH, and assigning the pragmas query_only, busy_timeout, trusted_schema and
+- ATTACH, DETACH and VACUUM, and assigning the pragmas query_only, busy_timeout, trusted_schema and
   writable_schema. Reading any pragma is fine.
 It refuses transaction control with TRANSACTION_CONTROL_NOT_ALLOWED. A string with several
 statements given to queryInstance is INVALID_ARGUMENT. Version control changes only happen

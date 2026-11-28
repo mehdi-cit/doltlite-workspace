@@ -28,6 +28,7 @@ const refuse = (message: string, code: LibraryErrorCode = "NOT_ALLOWED_IN_WORKSP
 export type StatementStart =
   | { kind: "other" }
   | { kind: "pragma"; name: string; bare: boolean }
+  | { kind: "vacuum" }
   | { kind: "unknown"; reason: string };
 
 function readWord(sql: string, from: number): { word: string; end: number } {
@@ -81,6 +82,7 @@ export function lexStatementStart(sql: string): StatementStart {
     }
     ({ word, end } = readWord(sql, i));
   }
+  if (word === "VACUUM") return { kind: "vacuum" };
   if (word !== "PRAGMA") return { kind: "other" };
   i = skipTrivia(sql, end, false);
   let id = readIdentifier(sql, i);
@@ -99,6 +101,9 @@ export function lexStatementStart(sql: string): StatementStart {
 
 /** Rule 1 of GUARD_DESIGN: refuse assignments to the four protected pragmas, and anything the lexer cannot classify. */
 export function decideLexical(start: StatementStart): Decision {
+  // VACUUM rewrites the database and `VACUUM INTO '<path>'` writes a copy to another file: neither stays inside the sandbox.
+  // Reclaiming space is the host's job (D34). SQLite has no authorizer action for it, so it is refused by its first keyword.
+  if (start.kind === "vacuum") return refuse("VACUUM is not allowed in a workspace (it can write another file). Reclaiming space is the host's job.");
   if (start.kind === "unknown") return refuse(`PRAGMA statement refused: ${start.reason}.`);
   if (start.kind === "pragma" && PROTECTED_PRAGMAS.has(start.name) && !start.bare) {
     return refuse(`Assigning PRAGMA ${start.name} is not allowed in a workspace.`);
@@ -148,7 +153,48 @@ export function decideBytecode(rows: readonly ExplainRow[], sourceSQL: string): 
   return ALLOW;
 }
 
-/** Driver capability check: EXPLAIN must expose the function opcode the guard relies on (replaces the setAuthorizer check). */
-export function explainSupportsGuard(rows: readonly ExplainRow[]): boolean {
-  return rows.some((r) => String(r.opcode) === "Function" && (functionNameFromP4(r.p4) ?? "").startsWith("dolt_hashof"));
+/** The driver version this library's guard was verified against by hand (docs/PROBE_RESULTS.md). */
+export const VERIFIED_DRIVER_VERSION = "0.51.15";
+
+interface SelfTestProbe { sql: string; refused: boolean; code?: LibraryErrorCode }
+
+/**
+ * Statements the guard must decide correctly on whatever driver is installed. The guard's bytecode rules rely on SQLite's EXPLAIN
+ * output (function names, AutoCommit, Savepoint, VUpdate). Instead of pinning one driver version, the library checks these probes
+ * once per driver: a driver that passes works, a driver that does not is refused at attach time with a clear message. Nothing here
+ * runs a probe: they are only prepared under EXPLAIN.
+ */
+export const GUARD_SELF_TEST: readonly SelfTestProbe[] = Object.freeze([
+  { sql: "SELECT dolt_checkout('main')", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "SELECT DOLT_Branch('-D', 'x')", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "SELECT CASE WHEN 1 THEN dolt_commit('-Am', 'x') END", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "ATTACH 'other.db' AS other", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "BEGIN", refused: true, code: "TRANSACTION_CONTROL_NOT_ALLOWED" },
+  { sql: "SAVEPOINT s", refused: true, code: "TRANSACTION_CONTROL_NOT_ALLOWED" },
+  { sql: "DELETE FROM dolt_nonlocal_tables", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "PRAGMA query_only = 0", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "VACUUM INTO 'copy.db'", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "SELECT dolt_hashof('HEAD')", refused: false },
+  { sql: "SELECT * FROM dolt_log", refused: false },
+  { sql: "SELECT 1", refused: false }
+]);
+
+/**
+ * Run the self-test. `explain` returns the EXPLAIN rows of a statement (it may throw). Returns a description of the first probe the
+ * guard decides wrongly, or undefined when every probe is decided as expected.
+ */
+export function evaluateGuardSelfTest(explain: (sql: string) => readonly ExplainRow[]): string | undefined {
+  for (const probe of GUARD_SELF_TEST) {
+    let decision: Decision;
+    try {
+      const lexical = decideLexical(lexStatementStart(probe.sql));
+      decision = lexical.allowed ? decideBytecode(explain(probe.sql), probe.sql) : lexical;
+    } catch (e) {
+      return `"${probe.sql}": EXPLAIN failed (${e instanceof Error ? e.message : String(e)})`;
+    }
+    if (probe.refused && decision.allowed) return `"${probe.sql}" should be refused but the guard allowed it`;
+    if (probe.refused && !decision.allowed && decision.code !== probe.code) return `"${probe.sql}" should be refused with ${String(probe.code)} but got ${decision.code}`;
+    if (!probe.refused && !decision.allowed) return `"${probe.sql}" should be allowed but the guard refused it: ${decision.message}`;
+  }
+  return undefined;
 }

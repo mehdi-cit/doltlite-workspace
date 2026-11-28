@@ -3,7 +3,8 @@ import {
   WORKSPACE_ALLOWED_DOLT_FUNCTIONS,
   decideBytecode,
   decideLexical,
-  explainSupportsGuard,
+  evaluateGuardSelfTest,
+  GUARD_SELF_TEST,
   functionNameFromP4,
   lexStatementStart,
   type ExplainRow
@@ -34,6 +35,13 @@ describe("[T28] guard: lexical pragma check", () => {
     ["EXPLAIN QUERY PLAN SELECT 1", { kind: "other" }],
     ["EXPLAIN QUERY x", { kind: "other" }],
     ["EXPLAIN SELECT 1", { kind: "other" }],
+    ["VACUUM", { kind: "vacuum" }],
+    ["vacuum;", { kind: "vacuum" }],
+    ["VACUUM INTO 'C:/elsewhere/copy.db'", { kind: "vacuum" }],
+    ["  /* c */ Vacuum main INTO 'x'", { kind: "vacuum" }],
+    ["EXPLAIN VACUUM INTO 'x'", { kind: "vacuum" }],
+    ["SELECT 'VACUUM INTO x'", { kind: "other" }],
+    ["CREATE TABLE vacuum_log(a)", { kind: "other" }],
     ["PRAGMA table_info(t)", { kind: "pragma", name: "table_info", bare: false }],
     ["PRAGMA", { kind: "unknown", reason: "could not read the pragma name" }],
     ['PRAGMA "unterminated', { kind: "unknown", reason: "could not read the pragma name" }],
@@ -53,6 +61,15 @@ describe("[T28] guard: lexical pragma check", () => {
       expect(decideLexical(lexStatementStart(`PRAGMA ${name}=1`)).allowed).toBe(false);
       expect(decideLexical(lexStatementStart(`PRAGMA ${name}(1)`)).allowed).toBe(false);
     }
+  });
+
+  it("refuses VACUUM in every form (it can write another file), but not statements that merely mention it", () => {
+    for (const sql of ["VACUUM", "vacuum;", "VACUUM main", "VACUUM INTO 'x.db'", "/* c */ VACUUM INTO 'x'", "EXPLAIN VACUUM INTO 'x'"]) {
+      const d = decideLexical(lexStatementStart(sql));
+      expect(d.allowed).toBe(false);
+      if (!d.allowed) { expect(d.code).toBe("NOT_ALLOWED_IN_WORKSPACE"); expect(d.message).toContain("VACUUM"); }
+    }
+    for (const sql of ["SELECT 'VACUUM'", "CREATE TABLE vacuum_log(a)", "SELECT * FROM vacuums"]) expect(decideLexical(lexStatementStart(sql)).allowed).toBe(true);
   });
 
   it("allows other pragma reads and assignments (spec 3.5) and fails closed on unreadable pragmas", () => {
@@ -143,10 +160,29 @@ describe("[T28] guard: bytecode rules", () => {
     expect(decide([], "INSERT INTO t SELECT * FROM dolt_workspace_t").allowed).toBe(true);
   });
 
-  it("recognizes driver support from EXPLAIN rows", () => {
-    expect(explainSupportsGuard([fn("dolt_hashof")])).toBe(true);
-    expect(explainSupportsGuard([op("Init"), op("Halt")])).toBe(false);
-    expect(explainSupportsGuard([fn("abs")])).toBe(false);
-    expect(explainSupportsGuard([op("Function", null)])).toBe(false);
+  it("the self-test passes when EXPLAIN behaves like SQLite's", () => {
+    const rows = (sql: string): ExplainRow[] => {
+      const upper = sql.toUpperCase();
+      if (/^(BEGIN|COMMIT)/.test(upper)) return [op("AutoCommit")];
+      if (/^SAVEPOINT/.test(upper)) return [op("Savepoint", "s")];
+      if (/^ATTACH/.test(upper)) return [fn("sqlite_attach", 3)];
+      if (/^DELETE FROM DOLT_NONLOCAL/.test(upper)) return [op("VUpdate", "vtab:1")];
+      return [...sql.matchAll(/\b([A-Za-z_]+)\(/g)].filter((m) => !["CASE", "case"].includes(m[1] as string)).map((m) => fn((m[1] as string).toLowerCase(), 1));
+    };
+    expect(evaluateGuardSelfTest(rows)).toBeUndefined();
+    expect(GUARD_SELF_TEST.length >= 10).toBe(true);
+  });
+
+  it("the self-test names the first probe that is decided wrongly: a driver that hides function names, transaction control or writes", () => {
+    const none = (): ExplainRow[] => [op("Init"), op("Halt")];
+    expect(evaluateGuardSelfTest(none)).toContain("should be refused but the guard allowed it");
+    const noTx = (sql: string): ExplainRow[] => (/^(BEGIN|SAVEPOINT)/i.test(sql) ? [op("Init")] : /dolt_|ATTACH/i.test(sql) ? [fn(/ATTACH/i.test(sql) ? "sqlite_attach" : "dolt_checkout", 1)] : [op("VUpdate")]);
+    expect(evaluateGuardSelfTest(noTx)).toContain("BEGIN");
+    const overRefuses = (sql: string): ExplainRow[] => (/dolt_hashof/.test(sql) ? [fn("dolt_checkout", 1)] : /BEGIN/.test(sql) ? [op("AutoCommit")] : /SAVEPOINT/.test(sql) ? [op("Savepoint")] : /ATTACH/.test(sql) ? [fn("sqlite_attach", 3)] : /nonlocal/.test(sql) ? [op("VUpdate")] : [fn("dolt_checkout", 1)]);
+    expect(evaluateGuardSelfTest(overRefuses)).toContain("should be allowed but the guard refused it");
+  });
+
+  it("a failing EXPLAIN is reported as a failed probe, not thrown", () => {
+    expect(evaluateGuardSelfTest(() => { throw new Error("syntax error near EXPLAIN"); })).toContain("EXPLAIN failed (syntax error near EXPLAIN)");
   });
 });

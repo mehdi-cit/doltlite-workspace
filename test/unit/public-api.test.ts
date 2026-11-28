@@ -4,6 +4,8 @@ import { WORKSPACE_AGENT_GUIDE } from "../../src/agent-guide.js";
 import { LIBRARY_ERROR_CODES, LibraryError, WorkspaceOperationError } from "../../src/errors.js";
 import { WORKSPACE_ALLOWED_DOLT_FUNCTIONS } from "../../src/internal/guard.js";
 import { toJsonValue } from "../../src/internal/json.js";
+import { VERIFIED_DRIVER_VERSION } from "../../src/internal/guard.js";
+import pkg from "../../package.json" with { type: "json" };
 
 /** The runtime exports of the package: spec section 5 plus WorkspaceOperationError and LibraryError. */
 const EXPECTED_EXPORTS = [
@@ -54,6 +56,11 @@ describe("the public surface (spec section 5)", () => {
       "dolt_hashof", "dolt_hashof_table", "dolt_hashof_index", "dolt_hashof_db", "dolt_hashof_catalog", "dolt_merge_base", "dolt_version"
     ]);
     expect(Object.isFrozen(api.WORKSPACE_ALLOWED_DOLT_FUNCTIONS)).toBe(true);
+  });
+
+  it("the driver version the guard was verified with is the one in devDependencies, and the peer range starts there", () => {
+    expect(pkg.devDependencies["@dolthub/doltlite"]).toBe(VERIFIED_DRIVER_VERSION);
+    expect(pkg.peerDependencies["@dolthub/doltlite"].startsWith(`>=${VERIFIED_DRIVER_VERSION}`)).toBe(true);
   });
 
   it("the error codes are the fifteen of spec section 7", () => {

@@ -28,7 +28,7 @@
     "README.md"
   ],
   "peerDependencies": {
-    "@dolthub/doltlite": "0.51.15"
+    "@dolthub/doltlite": ">=0.51.15 <1.0.0"
   },
   "engines": {
     "node": ">=22.12.0"

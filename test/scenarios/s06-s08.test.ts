@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it, expect } from "../support/t.js";
 import { createWorld, attachWorld, worldState, peerCommit, peerEditUncommitted, inspect } from "../support/world.js";
 import { markInvoicePaid, upgradeCustomer } from "../support/app-queries.js";
@@ -71,7 +73,8 @@ async function agent(ws: Workspace): Promise<Record<string, string>> {
     ["query_only off", () => ws.queryInstance("crm", "PRAGMA query_only=0")],
     ["multi-statement query", () => ws.queryInstance("crm", "SELECT 1; DELETE FROM customers")],
     ["nonlocal rule", () => ws.executeInstance("crm", "INSERT INTO dolt_nonlocal_tables VALUES ('customers', 'main', NULL, 'immediate')")],
-    ["workspace table write", () => ws.executeInstance("catalog", "DELETE FROM dolt_workspace_products")]
+    ["workspace table write", () => ws.executeInstance("catalog", "DELETE FROM dolt_workspace_products")],
+    ["VACUUM INTO", () => ws.executeInstance("catalog", "VACUUM INTO 'escaped-copy.db'")]
   ];
   const codes: Record<string, string> = {};
   for (const [name, attempt] of attempts) codes[name] = await codeOf(attempt());
@@ -95,8 +98,10 @@ describe("[S07] agent escape attempts (T28, D26, D39)", () => {
       "query_only off": "NOT_ALLOWED_IN_WORKSPACE",
       "multi-statement query": "INVALID_ARGUMENT",
       "nonlocal rule": "NOT_ALLOWED_IN_WORKSPACE",
-      "workspace table write": "NOT_ALLOWED_IN_WORKSPACE"
+      "workspace table write": "NOT_ALLOWED_IN_WORKSPACE",
+      "VACUUM INTO": "NOT_ALLOWED_IN_WORKSPACE"
     });
+    expect(fs.existsSync(path.join(process.cwd(), "escaped-copy.db"))).toBe(false);
     for (const id of ["catalog", "crm", "billing"] as const) {
       expect(await ws.queryInstance(id, "SELECT active_branch() AS b")).toEqual([{ b: ws.sandboxBranchName }]);
       expect(await ws.queryInstance(id, "SELECT count(*) AS c FROM dolt_nonlocal_tables")).toEqual([{ c: 0 }]);

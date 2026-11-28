@@ -4,7 +4,7 @@ Why: `@dolthub/doltlite` 0.51.15 has no `setAuthorizer` (DEVIATIONS 1, `PROBE_RE
 
 ## Rules, applied to each caller statement before it runs
 
-1. **Lexical pragma check, before anything is prepared** (P02c: assignments apply at prepare time). Skip whitespace, `;`, `--` and `/* */` comments at the start of the statement. If the first keyword is `PRAGMA`, or `EXPLAIN [QUERY PLAN]` followed by `PRAGMA`: read the optional schema qualifier and the pragma name (quoted forms `"x"`, `[x]`, `` `x` ``, `'x'` unquoted). If the name (case-insensitive) is `query_only`, `busy_timeout`, `trusted_schema` or `writable_schema` and the statement is anything other than the bare read `PRAGMA name` (no `=`, no `(`), refuse with `NOT_ALLOWED_IN_WORKSPACE`. Anything the lexer cannot classify is refused (fail closed). Reading any pragma is allowed.
+1. **Lexical check, before anything is prepared** (VACUUM in any form is refused here as well). (P02c: assignments apply at prepare time). Skip whitespace, `;`, `--` and `/* */` comments at the start of the statement. If the first keyword is `PRAGMA`, or `EXPLAIN [QUERY PLAN]` followed by `PRAGMA`: read the optional schema qualifier and the pragma name (quoted forms `"x"`, `[x]`, `` `x` ``, `'x'` unquoted). If the name (case-insensitive) is `query_only`, `busy_timeout`, `trusted_schema` or `writable_schema` and the statement is anything other than the bare read `PRAGMA name` (no `=`, no `(`), refuse with `NOT_ALLOWED_IN_WORKSPACE`. Anything the lexer cannot classify is refused (fail closed). Reading any pragma is allowed.
 2. **Bytecode check** on `EXPLAIN <statement>` (never executes, P02a):
    - a `Function`/`PureFunc` opcode whose name starts with `dolt_` and is not in `WORKSPACE_ALLOWED_DOLT_FUNCTIONS` -> `NOT_ALLOWED_IN_WORKSPACE` naming the function (so future `dolt_*` functions are refused by default);
    - `sqlite_attach` or `sqlite_detach` -> `NOT_ALLOWED_IN_WORKSPACE`;
@@ -18,11 +18,11 @@ Why: `@dolthub/doltlite` 0.51.15 has no `setAuthorizer` (DEVIATIONS 1, `PROBE_RE
 - `active_branch()` must still be the sandbox (spec 6.1); otherwise reconnect and throw.
 - `SELECT count(*) FROM dolt_nonlocal_tables` must be 0 for `execute`; otherwise `ROLLBACK` (the call is still inside its transaction) and throw `NOT_ALLOWED_IN_WORKSPACE`.
 
-## Driver capability check (replaces `UNSUPPORTED_DRIVER` on missing `setAuthorizer`)
-On the first attach the adapter runs `EXPLAIN SELECT dolt_hashof('HEAD')` and requires a `Function` opcode whose `p4` starts with `dolt_hashof`. If not, `UNSUPPORTED_DRIVER` (so a driver that changes its bytecode or EXPLAIN output cannot silently disable the guard). Spec 2 wording "new Workspace(...) throws" becomes "the first attach throws", because a connection is needed to check.
+## Driver self-test (replaces the `setAuthorizer` capability check)
+On the first guarded connection per driver (per adapter object, per process) the library prepares `EXPLAIN` of the probes in `GUARD_SELF_TEST` (`src/internal/guard.ts`): forbidden functions in several spellings, `ATTACH`, `BEGIN`, `SAVEPOINT`, a write to `dolt_nonlocal_tables`, `PRAGMA query_only = 0` and `VACUUM INTO` (which must be refused), and `dolt_hashof`, a read of `dolt_log` and `SELECT 1` (which must be allowed). Nothing is executed. If any probe is decided wrongly the connection is closed and `UNSUPPORTED_DRIVER` is thrown with the DoltLite version, the probe, the verified version (`VERIFIED_DRIVER_VERSION`) and the remedy. Failures are not cached. This is why the peer range is open (`>=0.51.15 <1.0.0`): a new driver is either verified at run time or refused with a clear message.
 
 ## Known limits (documented)
 - A pragma assignment that somehow passes the lexer is undone by the backstop after a single-statement call; inside a multi-statement call it could affect later statements of that same call. The lexer is conservative to make this unreachable in practice.
-- `VACUUM INTO '<path>'` writes another file. The authorizer design did not cover it either (SQLite has no authorizer action for VACUUM); not addressed in v1.
+- `VACUUM` in every form is refused by its first keyword (rule 1), because `VACUUM INTO '<path>'` writes another file and SQLite has no authorizer action for it.
 - Statements are prepared twice (EXPLAIN, then the real statement). Cost is small.
 - Tests: unit tests for rules 1 to 3 on recorded EXPLAIN rows and lexer cases (Phase 1), integration tests on a real connection (Phase 1/3), scenario S07 (Phase 7), traceability for spec test 28.

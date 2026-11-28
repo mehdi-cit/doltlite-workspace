@@ -2,6 +2,7 @@ import { describe, it, expect } from "../support/t.js";
 import { FakeDriver, dbError } from "../support/fake-driver.js";
 import { Conn, type ConnOptions } from "../../src/internal/connection.js";
 import { LibraryError } from "../../src/errors.js";
+import { VERIFIED_DRIVER_VERSION } from "../../src/internal/guard.js";
 import type { Clock } from "../../src/internal/busy.js";
 
 function clock(): Clock & { slept: number[] } {
@@ -54,12 +55,34 @@ describe("Conn open", () => {
     expect(d.opened).toHaveLength(0);
   });
 
-  it("throws UNSUPPORTED_DRIVER and closes the connection when EXPLAIN does not expose function calls", () => {
-    const d = new FakeDriver((sql) => (sql.startsWith("EXPLAIN") ? [{ opcode: "Init", p4: null }] : undefined));
-    let code = "";
-    try { open(d); } catch (e) { code = (e as LibraryError).code; }
-    expect(code).toBe("UNSUPPORTED_DRIVER");
+  it("throws UNSUPPORTED_DRIVER with an actionable message, and closes the connection, when the driver fails the guard self-test", () => {
+    const d = new FakeDriver((sql) => {
+      if (sql === "SELECT dolt_version()") return [{ "dolt_version()": "9.9.9-future" }];
+      return sql.startsWith("EXPLAIN") ? [{ opcode: "Init", p4: null }] : undefined;
+    });
+    let err: LibraryError | undefined;
+    try { open(d); } catch (e) { err = e as LibraryError; }
+    expect(err?.code).toBe("UNSUPPORTED_DRIVER");
+    expect(err?.message).toContain("DoltLite 9.9.9-future");
+    expect(err?.message).toContain("SELECT dolt_checkout('main')");
+    expect(err?.message).toContain(`verified with @dolthub/doltlite ${VERIFIED_DRIVER_VERSION}`);
+    expect(err?.message).toContain("npm run test:probes");
     expect(d.connections[0]?.closed).toBe(true);
+  });
+
+  it("the self-test runs once per driver, and a failure is not remembered (a fixed installation works without a restart)", () => {
+    const d = new FakeDriver();
+    open(d);
+    const probes = () => d.prepared.filter((s) => s.startsWith("EXPLAIN")).length;
+    const first = probes();
+    expect(first >= 10).toBe(true);
+    open(d);
+    expect(probes()).toBe(first);
+    let broken = true;
+    const flaky = new FakeDriver((sql) => (broken && sql.startsWith("EXPLAIN") ? [{ opcode: "Init", p4: null }] : undefined));
+    expect(() => open(flaky)).toThrow();
+    broken = false;
+    expect(open(flaky).isClosed).toBe(false);
   });
 
   it("closes the connection and rethrows when setup fails", () => {

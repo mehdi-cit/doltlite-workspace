@@ -10,7 +10,26 @@ export function dbError(errcode: number, message: string, errstr = message): Err
   return Object.assign(new Error(message), { code: "ERR_SQLITE_ERROR", errcode, errstr, operation: "step" });
 }
 
-const DEFAULT_EXPLAIN = [{ opcode: "Function", p4: "dolt_hashof(1)" }];
+const SQL_WORDS = new Set(["count", "case", "when", "then", "else", "end", "in", "values", "from", "where", "and", "or", "not", "select", "insert", "into", "as"]);
+
+/** A small emulation of SQLite's EXPLAIN output, enough for the guard: function calls, transaction control, ATTACH, virtual-table writes. */
+function emulateExplain(sql: string): { opcode: string; p4: string | null }[] {
+  const text = sql.replace(/^\s*EXPLAIN\s+/i, "").trim();
+  const upper = text.toUpperCase();
+  const rows: { opcode: string; p4: string | null }[] = [{ opcode: "Init", p4: null }];
+  if (/^(BEGIN|COMMIT|END|ROLLBACK)\b/.test(upper)) rows.push({ opcode: "AutoCommit", p4: null });
+  else if (/^(SAVEPOINT|RELEASE)\b/.test(upper)) rows.push({ opcode: "Savepoint", p4: "s" });
+  else if (/^ATTACH\b/.test(upper)) rows.push({ opcode: "Function", p4: "sqlite_attach(3)" });
+  else if (/^(DELETE|INSERT|UPDATE)\b/.test(upper) && /dolt_(nonlocal_tables|workspace_|ignore|docs)/i.test(text)) rows.push({ opcode: "VUpdate", p4: "vtab:1" });
+  else {
+    const seen: string[] = [];
+    for (const m of text.replace(/'[^']*'/g, "''").matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+      const name = (m[1] as string).toLowerCase();
+      if (!SQL_WORDS.has(name) && !seen.includes(name)) { seen.push(name); rows.push({ opcode: "Function", p4: `${name}(1)` }); }
+    }
+  }
+  return rows;
+}
 
 function firstStatement(sql: string): string {
   const i = sql.indexOf(";");
@@ -62,8 +81,7 @@ export class FakeConnection implements IDatabaseConnection {
     this.driver.calls.push({ target: this.target, kind, sql, params });
     const custom = this.driver.handler(sql, params, kind, this.target);
     if (custom !== undefined) return custom;
-    if (/^\s*EXPLAIN\s+SELECT dolt_hashof/i.test(sql)) return DEFAULT_EXPLAIN;
-    if (/^\s*EXPLAIN/i.test(sql)) return [];
+    if (/^\s*EXPLAIN/i.test(sql)) return emulateExplain(sql);
     if (/^\s*PRAGMA\s+(trusted_schema|writable_schema|query_only)\s*$/i.test(sql)) return [{ v: 0 }];
     return kind === "run" ? { changes: 0, lastInsertRowid: 0 } : [];
   }

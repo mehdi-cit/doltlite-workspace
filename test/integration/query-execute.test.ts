@@ -202,6 +202,8 @@ describe("the execution guard through the library (T28, D26, D39)", () => {
     ["ATTACH 'x.db' AS x", "NOT_ALLOWED_IN_WORKSPACE"],
     ["PRAGMA query_only=0", "NOT_ALLOWED_IN_WORKSPACE"],
     ["PRAGMA writable_schema=1", "NOT_ALLOWED_IN_WORKSPACE"],
+    ["VACUUM", "NOT_ALLOWED_IN_WORKSPACE"],
+    ["VACUUM INTO 'escaped-copy.db'", "NOT_ALLOWED_IN_WORKSPACE"],
     ["BEGIN", "TRANSACTION_CONTROL_NOT_ALLOWED"],
     ["SAVEPOINT x", "TRANSACTION_CONTROL_NOT_ALLOWED"],
     ["COMMIT", "TRANSACTION_CONTROL_NOT_ALLOWED"]

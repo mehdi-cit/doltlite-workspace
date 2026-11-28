@@ -1,13 +1,16 @@
 import { LibraryError } from "../errors.js";
 import type { IDatabaseConnection, IDatabaseDriverAdapter, IStatement } from "../adapter/types.js";
 import { nativeBusySlice, realClock, withBusyRetry, type Clock } from "./busy.js";
-import { decideBytecode, decideLexical, explainSupportsGuard, lexStatementStart, type ExplainRow } from "./guard.js";
+import { VERIFIED_DRIVER_VERSION, decideBytecode, decideLexical, evaluateGuardSelfTest, lexStatementStart, type ExplainRow } from "./guard.js";
 import { normalizeRow } from "./json.js";
 import { openTarget } from "./paths.js";
 import { JobQueue } from "./queue.js";
 import { assertNonNegativeInt } from "./sql.js";
 
 export type Row = Record<string, unknown>;
+
+/** Adapters whose driver already passed the guard self-test in this process. */
+const verifiedAdapters = new WeakSet<object>();
 
 export interface ConnOptions {
   adapter: IDatabaseDriverAdapter;
@@ -44,6 +47,7 @@ export class Conn {
   private readonly raw: IDatabaseConnection;
   private readonly clock: Clock;
   private readonly cache = new Map<string, IStatement>();
+  private readonly adapter: IDatabaseDriverAdapter;
   private readonly baseline = { trusted_schema: 0, writable_schema: 0 };
   private closed = false;
 
@@ -54,6 +58,7 @@ export class Conn {
     this.busyTimeoutMs = o.busyTimeoutMs;
     this.clock = o.clock ?? realClock;
     this.raw = raw;
+    this.adapter = o.adapter;
   }
 
   /** Open `<file>@<branch>`, set the busy slice and the committer (trap 21), and verify the guard's driver support. */
@@ -98,14 +103,26 @@ export class Conn {
     return row === undefined ? 0 : Object.values(row)[0];
   }
 
+  /**
+   * The guard depends on how the installed driver reports statements through EXPLAIN. Rather than pinning a driver version, run the
+   * self-test (guard.ts) once per driver: a driver that passes works, one that does not is refused with a message that says what
+   * to do. Failures are not cached, so fixing the installation and attaching again works without a restart.
+   */
   private verifyGuardSupport(): void {
-    const rows = this.raw.prepare("EXPLAIN SELECT dolt_hashof('HEAD')").all() as ExplainRow[];
-    if (!explainSupportsGuard(rows)) {
-      throw new LibraryError(
-        "UNSUPPORTED_DRIVER",
-        "The installed driver does not expose function calls in EXPLAIN output, which the execution guard needs (docs/GUARD_DESIGN.md)."
-      );
+    if (verifiedAdapters.has(this.adapter)) return;
+    const problem = evaluateGuardSelfTest((sql) => this.raw.prepare(`EXPLAIN ${sql}`).all() as ExplainRow[]);
+    if (problem === undefined) {
+      verifiedAdapters.add(this.adapter);
+      return;
     }
+    let version = "unknown";
+    try { version = String((this.raw.prepare("SELECT dolt_version()").get() as Row | undefined)?.["dolt_version()"] ?? "unknown"); } catch { /* best effort */ }
+    throw new LibraryError(
+      "UNSUPPORTED_DRIVER",
+      `The installed @dolthub/doltlite (DoltLite ${version}) does not behave the way the execution guard needs, so doltlite-workspace refuses to start: ${problem}. ` +
+        `The guard was verified with @dolthub/doltlite ${VERIFIED_DRIVER_VERSION}. Install that version, or update doltlite-workspace to a release that supports yours. ` +
+        "If you are a maintainer: run `npm run test:probes` against the new driver to see which assumption changed (docs/GUARD_DESIGN.md)."
+    );
   }
 
   // ---- busy handling (D33) -------------------------------------------------------------------------------

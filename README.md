@@ -15,7 +15,7 @@ DoltLite is SQLite with Dolt-style version control (branches, commits, merges) e
 npm install doltlite-workspace @dolthub/doltlite
 ```
 
-`@dolthub/doltlite` is a peer dependency (tested with `0.51.15`). Requirements: Node `>=22.12.0`. Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
+`@dolthub/doltlite` is a peer dependency (verified with `0.51.15`; any newer 0.x version is accepted and checked at run time, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0`. Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
 
 > **Bun is not supported.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`). It is reproducible with the driver alone and does not happen on Node. Details: [docs/BUN_CRASH.md](docs/BUN_CRASH.md).
 
@@ -151,13 +151,17 @@ Every call that runs caller-supplied SQL on a workspace (`queryInstance`, `execu
 
 - every `dolt_*` function except the read-only allowlist `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`: `dolt_hashof`, `dolt_hashof_table`, `dolt_hashof_index`, `dolt_hashof_db`, `dolt_hashof_catalog`, `dolt_merge_base`, `dolt_version`. Functions DoltLite adds later are refused until added. Reading system tables and table-valued functions (log, status, diff) is allowed;
 - writes to `dolt_nonlocal_tables` and to the per-table `dolt_workspace_<t>`, `dolt_conflicts_<t>` and `dolt_constraint_violations_<t>` tables (`dolt_docs`, `dolt_ignore`, `dolt_tests` stay writable like ordinary tables);
-- `ATTACH` and `DETACH`, and assigning the pragmas `query_only`, `busy_timeout`, `trusted_schema` and `writable_schema` (reading any pragma is allowed).
+- `ATTACH`, `DETACH` and `VACUUM` (which can write a copy of the database to another file), and assigning the pragmas `query_only`, `busy_timeout`, `trusted_schema` and `writable_schema` (reading any pragma is allowed).
 
 Transaction control is refused with `TRANSACTION_CONTROL_NOT_ALLOWED`. After every `execute` the library checks that the connection is still on the sandbox branch. A **standalone `DoltLiteInstance` has no guard**: it is the host's own unrestricted tool (cherry-pick, revert and `dolt_gc` are available there).
 
-How it works (this driver has no `setAuthorizer`): the library prepares `EXPLAIN <statement>` and decides from SQLite's own compiled bytecode (function calls, transaction control, `ATTACH`), checks pragma assignments lexically before anything is prepared (they take effect at prepare time), and re-asserts its pragmas, the active branch and the absence of nonlocal rules after every call. See [docs/GUARD_DESIGN.md](docs/GUARD_DESIGN.md). Known limit: `VACUUM INTO '<path>'` can write another file; it is not covered.
+How it works (this driver has no `setAuthorizer`): the library prepares `EXPLAIN <statement>` and decides from SQLite's own compiled bytecode (function calls, transaction control, `ATTACH`), checks pragma assignments lexically before anything is prepared (they take effect at prepare time), and re-asserts its pragmas, the active branch and the absence of nonlocal rules after every call. See [docs/GUARD_DESIGN.md](docs/GUARD_DESIGN.md).
 
 `WORKSPACE_AGENT_GUIDE` is a static guide to the library itself (never DoltLite SQL) for the agents you control, reviewed whenever the public API or the allowlist changes; a unit test checks that every method and error code it names exists and that every public one is named. The library never reads or returns a database's own `AGENT.md`.
+
+## Driver versions
+
+The execution guard relies on how the driver reports statements through SQLite's `EXPLAIN` (function calls, transaction control, virtual-table writes). Instead of pinning one driver version, the library **verifies the installed driver itself**: the first time it opens a workspace connection with a driver it prepares a dozen probe statements under `EXPLAIN` (it never runs them) and checks that the guard decides each one correctly. A driver that passes simply works. A driver that does not is refused at `attachInstance` with `UNSUPPORTED_DRIVER` and a message that names the DoltLite version, the probe that went wrong, the version the guard was verified with (`0.51.15`) and what to do (install that version or update `doltlite-workspace`). The check is not cached when it fails, so fixing the installation needs no restart. Maintainers upgrading the driver: run `npm run test:probes` (the probes in `test/probes` are the regression suite for every assumption the library makes about DoltLite).
 
 ## Values and JSON
 
