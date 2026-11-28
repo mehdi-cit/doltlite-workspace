@@ -31,8 +31,7 @@
     "@dolthub/doltlite": "0.51.15"
   },
   "engines": {
-    "node": ">=22.12.0",
-    "bun": ">=1.4.5"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -45,7 +44,7 @@
     "test:coverage": "vitest run --coverage",
     "test:bun": "node test/run-bun.mjs",
     "test:smoke": "node test/smoke/run-smoke.mjs",
-    "check": "npm run typecheck && npm run test:coverage && npm run test:bun"
+    "check": "npm run typecheck && npm run test:coverage"
   },
   "devDependencies": {
     "@dolthub/doltlite": "0.51.15",

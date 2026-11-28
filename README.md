@@ -15,9 +15,9 @@ DoltLite is SQLite with Dolt-style version control (branches, commits, merges) e
 npm install doltlite-workspace @dolthub/doltlite
 ```
 
-`@dolthub/doltlite` is a peer dependency (tested with `0.51.15`). Requirements: Node `>=22.12.0` or Bun `>=1.4.5`. Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
+`@dolthub/doltlite` is a peer dependency (tested with `0.51.15`). Requirements: Node `>=22.12.0`. Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. DoltLite databases are single files; the library never creates one, so create them with the driver or the `doltlite` CLI first.
 
-> **Bun note.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`) in processes that open many connections. It is reproducible with the driver alone and does not happen on Node. See [docs/BUN_CRASH.md](docs/BUN_CRASH.md) before choosing Bun for a long-running process.
+> **Bun is not supported.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`). It is reproducible with the driver alone and does not happen on Node. Details: [docs/BUN_CRASH.md](docs/BUN_CRASH.md).
 
 ## Quick start
 
@@ -197,11 +197,10 @@ The package is **ESM-only** and has no top-level `await`, so:
 
 - **ESM:** `import { Workspace } from "doltlite-workspace"`.
 - **CommonJS on Node >= 22.12:** `const { Workspace } = require("doltlite-workspace")` works. On any Node, `const { Workspace } = await import("doltlite-workspace")` works from CommonJS.
-- Bun handles both styles.
 - **TypeScript** needs `"moduleResolution": "node16"`, `"nodenext"` or `"bundler"` to resolve the exports and the `doltlite-workspace/hints` subpath; a `typesVersions` entry helps the old `node10` mode find the hints types.
 
 Why not a dual build: the library keeps process-wide state (the write mutex, in a registry on `globalThis` under `Symbol.for('doltlite-workspace.registry')`), and two builds loaded side by side would keep two separate mutexes. The registry carries a format version and throws if an incompatible copy is found.
 
 ## Development
 
-`npm run check` runs the type check, the test suite with coverage thresholds, and the Bun run (one `bun test` process per file; until the driver's Bun crash is fixed that last step can fail at random, see docs/BUN_CRASH.md). Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).
+`npm run check` runs the type check and the test suite with coverage thresholds on Node. `npm run test:bun` exists for experiments only. Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).
