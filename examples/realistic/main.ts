@@ -75,8 +75,8 @@ export async function run(options: RunOptions = {}): Promise<RunResult> {
       log(`graph B: ${b.roots.category.length} categories, ${b.roots.product.length} products`);
 
       // 5. Manipulate: plain objects, plain methods.
-      editAccounts(a.roots, sources.accounts.products ?? []);
-      editCatalog(b.roots);
+      editAccounts(a);
+      editCatalog(b);
       const imported = parsePriceList(options.priceList ?? PRICE_LIST_JSON);
 
       // 6. Convert back to a neutral change set: each graph and the import on its own, then merged (contradictions are refused).

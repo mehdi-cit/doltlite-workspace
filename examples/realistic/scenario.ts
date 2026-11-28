@@ -1,26 +1,27 @@
 // The manipulations: plain TypeScript on plain objects. This file is what an application's own logic looks like: no rows, no SQL.
-import type { Row } from "doltlite-workspace/mapper";
+import type { ComposeResult } from "doltlite-workspace/mapper";
 import { Category, Customer, Money, Order, Product, type PriceListItem } from "./domain.ts";
-import { productFromRow } from "./mappings.ts";
 
 export type AccountsGraph = { customer: Customer[] };
 export type CatalogGraph = { category: Category[]; product: Product[] };
 
+/** Fetch one composed object by key (roots, children and references alike), or fail loudly. */
+function pick<T>(composed: ComposeResult<Record<string, unknown[]>>, entity: string, key: Record<string, unknown>): T {
+  const obj = composed.lookup<T>(entity, key);
+  if (obj === undefined) throw new Error(`no ${entity} ${JSON.stringify(key)}`);
+  return obj;
+}
+
 /**
  * Graph A: a new customer with an order of two lines, a tier upgrade through the class's own method, one more line, a cancelled order
  * removed, a region change, a customer closed (active = 0: it leaves the subset) and a customer deleted outright.
+ * Products are references in this graph: `lookup` returns the one shared instance per key (the identity map), including products
+ * no order line used before, so new lines point at the same `Product` objects as the existing ones.
  */
-export function editAccounts(graph: AccountsGraph, productRows: readonly Row[]): void {
-  const product = (id: number): Product => {
-    const row = productRows.find((r) => Number(r.id) === id);
-    if (row === undefined) throw new Error(`no product ${id}`);
-    return productFromRow(row);
-  };
-  const byId = (id: string): Customer => {
-    const c = graph.customer.find((x) => x.id === id);
-    if (c === undefined) throw new Error(`no customer ${id}`);
-    return c;
-  };
+export function editAccounts(composed: ComposeResult<AccountsGraph>): void {
+  const graph = composed.roots;
+  const product = (id: number): Product => pick<Product>(composed, "product", { id });
+  const byId = (id: string): Customer => pick<Customer>(composed, "customer", { id });
 
   const nine = new Customer(undefined, "Customer Nine", "free", "east");
   const first = new Order(undefined, new Date("2025-04-01T09:00:00.000Z"), "new");
@@ -38,9 +39,10 @@ export function editAccounts(graph: AccountsGraph, productRows: readonly Row[]):
 }
 
 /** Graph B: a new category with two new products, a rename, two price changes, a deactivation, one link removed and one added. */
-export function editCatalog(graph: CatalogGraph): void {
-  const product = (id: number): Product => graph.product.find((p) => p.id === id) as Product;
-  const category = (id: number): Category => graph.category.find((c) => c.id === id) as Category;
+export function editCatalog(composed: ComposeResult<CatalogGraph>): void {
+  const graph = composed.roots;
+  const product = (id: number): Product => pick<Product>(composed, "product", { id });
+  const category = (id: number): Category => pick<Category>(composed, "category", { id });
 
   const garden = new Category(undefined, "Garden");
   const spade = new Product(undefined, "sku-000007", "Spade", Money.cents(1200), true);

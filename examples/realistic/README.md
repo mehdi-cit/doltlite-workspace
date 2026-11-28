@@ -142,9 +142,13 @@ You do not have to use the mapper. Without it you read rows with `queryInstance`
 
 ## 6. Work: plain code on plain objects
 
-`scenario.ts` has no rows and no SQL:
+`scenario.ts` has no rows and no SQL. It gets the compose results and finds objects by key with `lookup`, which returns the very instances the mapper built (roots, children and references alike). A product no order line used before is still reachable, and a new line points at the same shared `Product` object as the existing ones:
 
 ```ts
+const product = (id: number) => a.lookup<Product>("product", { id });    // a reference of graph A (never written by A)
+const byId = (id: string) => a.lookup<Customer>("customer", { id });     // a root
+const category = (id: number) => b.lookup<Category>("category", { id }); // graph B
+
 byId("cust-0002").upgrade("enterprise");              // a class method
 byId("cust-0001").orders.delete(101);                  // remove a Map entry: the order and its lines will be deleted
 (byId("cust-0001").orders.get(100) as Order).addLine(product(5), 1);
