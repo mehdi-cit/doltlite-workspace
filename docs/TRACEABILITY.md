@@ -1,6 +1,6 @@
 # Traceability
 
-Updated in each phase. Status after Phase 3: probes, foundation tests, `branch-model`, `query-execute`, `save-status` and `standalone-instance` integration tests (all under `test/integration/`).
+Updated in each phase. Status after Phase 4: probes, foundation tests, and the `branch-model`, `query-execute`, `save-status`, `standalone-instance` and `diff-log` integration tests (all under `test/integration/`).
 
 ## Spec tests (1 to 37) -> tests
 
@@ -33,9 +33,9 @@ Updated in each phase. Status after Phase 3: probes, foundation tests, `branch-m
 | 28 | `p02-guard-feasibility.test.ts` [P02] to [P02f] (redefined, DEVIATIONS 1) | `guard.test.ts`, `connection.test.ts` [T28]; `query-execute.test.ts` [T28] through executeInstance, queryInstance and getInstance(id).execute; S07 in Phase 7 |
 | 29 | [P05] | Phase 5 |
 | 30 | | Phase 5 |
-| 31 | [P11] | Phase 4 |
+| 31 | [P11] | `diff-log.test.ts` [T31] (quotes in branch and table names); every diff and log call binds its ranges |
 | 32 | [P20] | `branch-model.test.ts` [T32] (ignored content refuses destroy; nonlocal refuses attach) |
-| 35 | [P22] | `query-execute.test.ts` (native bigint, Uint8Array, JSON encoding); Phase 4, S11 for diffs |
+| 35 | [P22] | `query-execute.test.ts` (native values); `diff-log.test.ts` [T35] (JSON encoding in diff rows); S11 in Phase 7 |
 | 36 | | Phase 7 (S10) |
 | 37 | | Phase 7 (S01, S02) |
 
@@ -78,5 +78,11 @@ Updated in each phase. Status after Phase 3: probes, foundation tests, `branch-m
 | D31 (native bigint and BLOB, JSON) | `query-execute.test.ts` |
 | D34 (standalone instance, merge returns report, checkout/merge throw when owned) | `standalone-instance.test.ts` |
 | D38 (describe) | `save-status.test.ts` |
+
+| Decision | Tests (Phase 4) |
+|---|---|
+| D15 (diff ranges, log two dots, PK change) | `diff-log.test.ts` |
+| D31 (JSON encoding in diffs and logs) | `diff-log.test.ts` [T35] |
+| D32 (bound refs, quoteIdent for table names) | `diff-log.test.ts` [T31] |
 
 Decisions with later phases: D3, D14, D16, D18, D27, D30, D40, D41.

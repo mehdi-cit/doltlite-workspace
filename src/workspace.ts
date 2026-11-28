@@ -6,11 +6,12 @@ import { getRegistry } from "./internal/registry.js";
 import { resolveSandboxName } from "./internal/naming.js";
 import { assertNonNegativeInt } from "./internal/sql.js";
 import { attachInstance } from "./ops/attach.js";
+import { diff, log } from "./ops/diff.js";
 import { runExecute, runQuery } from "./ops/query.js";
 import { allStatus, listInstances } from "./ops/readonly.js";
 import { saveWork } from "./ops/save.js";
 import { assertNothingUnmerged, deleteSandboxes } from "./ops/teardown.js";
-import type { ExecuteResult, InstanceAttachOptions, InstanceInfo, InstanceOutcome, InstanceStatus, WorkspaceDescription, WorkspaceOptions } from "./types.js";
+import type { DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
 
 /**
  * A set of attached DoltLite files, each with a private sandbox branch of the same name (spec 3, 4).
@@ -88,6 +89,16 @@ export class Workspace {
 
   status(): Promise<InstanceStatus[]> {
     return allStatus(this.allInstances());
+  }
+
+  /** What each sandbox changed relative to its source (spec 6.6, D15). Read-only. */
+  diff(options?: DiffOptions): Promise<InstanceDiff[]> {
+    return diff(this.allInstances(), options);
+  }
+
+  /** The sandbox's own commits, `dolt_log('<source>..<sandbox>')`. Read-only. */
+  log(options?: LogOptions): Promise<InstanceLog[]> {
+    return log(this.allInstances(), options);
   }
 
   /** Commit every sandbox (D4, D28). One failure does not stop the others; safe to repeat. */

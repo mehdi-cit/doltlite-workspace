@@ -78,6 +78,8 @@ export interface InstanceDiff {
     name: string;
     diffType: string;
     primaryKeyChanged?: boolean;
+    /** Added to the spec shape: true on entries that describe uncommitted changes (DiffOptions.includeUncommitted). */
+    uncommitted?: boolean;
     stat?: Record<string, number>;
     rows?: unknown[];
     patch?: string[];

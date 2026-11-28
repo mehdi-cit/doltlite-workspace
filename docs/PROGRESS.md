@@ -1,14 +1,14 @@
 # Progress
 
 ## Current phase
-Phase 4: Diff and log. Status: in progress (Phase 3 done).
+Phase 5: Merge engine, previewMerge, mergeBack, resolutions. Status: in progress (Phase 4 done).
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")
 - [x] Phase 1: Foundations (212 tests; coverage stmts 99.8, branches 96.7, funcs 100, lines 100)
 - [x] Phase 2: Branch model (241 tests; coverage stmts 96.8, branches 91.5, funcs 98.5, lines 97.8)
 - [x] Phase 3: Query, execute, saveWork, status (286 tests; coverage stmts 97.3, branches 92.8, funcs 98.5, lines 98.4)
-- [ ] Phase 4: Diff and log
+- [x] Phase 4: Diff and log (303 tests; coverage stmts 97.0, branches 92.3, funcs 98.3, lines 98.1)
 - [ ] Phase 5: Merge engine
 - [ ] Phase 6: Sync
 - [ ] Phase 7: Scenarios
@@ -16,6 +16,8 @@ Phase 4: Diff and log. Status: in progress (Phase 3 done).
 - [ ] Phase 9: Hints
 
 ## Handoff notes
+- Phase 4 built: `ops/diff.ts` (`diff`, `log`), `Workspace.diff/log`. Uncommitted entries carry `uncommitted: true` (additive field, DEVIATIONS 19).
+- Phase 5 plan (not started): `ops/merge-engine.ts` (lock all files sorted -> pre-checks -> prepare per instance on a merge connection `file@source` -> decision -> commit phase), `ops/merge-back.ts`, `ops/resolve.ts`, test-only failure hook. Reuse `readConflictReport`/`isClean` (ops/report.ts), `Conn.beginImmediate/commit/rollback`, `lockFiles`, `deleteSandboxes` style per-instance connection opening. Facts: conflict merge raises `Merge has N conflict(s)` with the tx open (P05); HEAD unchanged after `--no-ff --no-commit` (P01); after `dolt_commit` in a tx no lock is held but still COMMIT (DEVIATIONS 6); `dolt_conflicts_<t>` columns and suffix collisions (P21); dolt_merge refuses a dirty working set touching the same table (P06).
 - Phase 3 built: `ops/query.ts` (runQuery/runExecute), `ops/save.ts`, `ops/readonly.ts` (`readOnlyJob`, `readStatusRows`, `instanceStatus`, `listInstances`, `allStatus`; Phase 4 adds diff and log here or in a new file), `ops/report.ts` (`readConflictReport`, `isClean`: reused by the Phase 5 engine), `ops/vc.ts` (DoltLiteInstance methods). Workspace now has queryInstance, executeInstance, describe, listInstances, status, saveWork.
 - Conventions: caller SQL only via `conn.prepareCaller` (guarded); library SQL via `conn.all/get/scalar/run/exec` inside `conn.enqueue`; writers take `mutexFor(inst.filePath)` first; reads run through `readOnlyJob` (query_only on, reset in finally); single-instance errors go through `annotateError`/`LibraryError.instanceId`.
 - Findings to remember: errcode carries extended codes (1555 constraint, 517 busy-snapshot); a peer-deleted branch shows as errcode 5 (not retryable, DEVIATIONS 18); `PRAGMA query_only` read inside `queryInstance` reports 1.
