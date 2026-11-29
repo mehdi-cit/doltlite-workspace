@@ -28,9 +28,15 @@ export const boolean01: Converter<boolean, number> = {
 };
 
 /** ISO 8601 text (as `Date.toISOString()` writes it) to Date and back. */
+/** SQLite's own date-time text (`datetime()`, `CURRENT_TIMESTAMP`): no zone, which SQLite means as UTC. */
+const SQLITE_DATETIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+
 export const isoDate: Converter<Date, string> = {
   read: (v) => {
-    const d = new Date(String(v));
+    // zone-less date-time text is UTC, as in SQLite; JavaScript would read it as local time (ISSUE X-2)
+    const text = String(v);
+    const m = SQLITE_DATETIME.exec(text);
+    const d = new Date(m === null ? text : `${m[1] as string}T${m[2] as string}Z`);
     if (Number.isNaN(d.getTime())) throw new MapperError("INVALID_VALUE", `Not a date: ${String(v)}.`);
     return d;
   },

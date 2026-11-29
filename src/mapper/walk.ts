@@ -8,6 +8,8 @@ export interface WalkEnv {
   baseline: ReadonlyMap<string, RowTarget>;
   /** Rows that exist but are not owned: seen by the write context only. */
   known?: readonly RowTarget[];
+  /** Run the mappings' `validate` callbacks (default true). `compose` turns them off: stored rows that break a rule must still load (ISSUE X-1). */
+  validate?: boolean;
 }
 
 /** Turn the objects of every root entity into the rows they stand for, keyed by `db|table|key`. */
@@ -75,7 +77,7 @@ export function collect(mapping: Mapping, roots: Record<string, unknown[]>, env:
   const visit = (name: string, obj: unknown, parent: unknown, parentKey: Key | undefined): void => {
     const def = mapping.entities[name] as EntityDef;
     const ctx = makeContext(name, parent, parentKey);
-    def.validate?.(obj, ctx);
+    if (env.validate !== false) def.validate?.(obj, ctx);
     // rows of this object, with the foreign keys of a child filled from its parent unless the mapping set them
     const rowsOf = (): RowTarget[] => {
       const made = produce(name, def, obj, ctx);

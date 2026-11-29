@@ -13,6 +13,8 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    // adversarial probes pin known issues (docs/ISSUES-FOUND.md) and need a fresh dist/: run them with `npm run test:adversarial`
+    exclude: process.argv.some((a) => a.includes("adversarial")) ? [] : ["test/adversarial/**"],
     pool: "forks",
     testTimeout: 20_000,
     hookTimeout: 20_000,

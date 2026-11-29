@@ -34,6 +34,7 @@ export async function saveWork(instances: DoltLiteInstance[], message: string): 
         outcomes.push({ instanceId: inst.id, status: "succeeded", detail: String(value) });
       }
     } catch (e) {
+      if (e instanceof LibraryError) throw e; // misuse (a call from inside a validate hook, ISSUE M-1), not a per-instance failure
       outcomes.push(failedOutcome(inst.id, e));
     }
   }

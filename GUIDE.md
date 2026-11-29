@@ -152,14 +152,14 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 
 | Call | Does | Returns |
 |---|---|---|
-| `attachInstance(id, path, { sourceBranch?, config?, resume? })` | Resolve the source branch, create the sandbox (or `resume` an existing one). Never creates a file. | `Promise<void>` |
+| `attachInstance(id, path, { sourceBranch?, config?, resume? })` | Resolve the source branch, create the sandbox (or `resume` an existing one). Never creates a file; an empty file is `NOT_A_DOLTLITE_DATABASE`. Each file at most once per workspace (`INVALID_ARGUMENT`). | `Promise<void>` |
 | `detachInstance(id, { discard? })` / `destroy({ discard? })` | Delete sandbox branch(es), close connections. Refuses with `UNMERGED_WORK` if work would be lost, unless `discard: true`. | `Promise<void>` |
 | `queryInstance(id, sql, params?)` | One read-only statement. | `Promise<unknown[]>` |
 | `executeInstance(id, sql, params?)` | A write. One call is one atomic unit. | `Promise<{ changes, lastInsertRowid, rows? }>` |
 | `describe()` | Sandbox name, prefix and the status of every instance. | `Promise<WorkspaceDescription>` |
 | `listInstances()` | `{ id, instanceId, filePath, sandboxBranch, sourceBranch }` per instance. | `Promise<InstanceInfo[]>` |
-| `status()` | Per instance: `uncommitted` tables, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`. | `Promise<InstanceStatus[]>` |
-| `diff({ instanceId?, tables?, includeRows?, includeUncommitted?, limit?, offset?, format? })` | What each sandbox changed since it was copied from its source (changes others made to the source meanwhile are not listed) (`format: "patch"` gives SQL patches). Not the mapper's `diff` (section 8). | `Promise<InstanceDiff[]>` |
+| `status()` | Per instance: `uncommitted` tables, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`, `sourceMissing` (someone deleted the source branch: nothing can merge; `destroy({ discard: true })` still works). | `Promise<InstanceStatus[]>` |
+| `diff({ instanceId?, tables?, includeRows?, includeUncommitted?, limit?, offset?, format? })` | What each sandbox changed since it was copied from its source (changes others made to the source meanwhile are not listed) (`format: "patch"` gives SQL patches). Rows or patch statements are paged per table: `limit` (default 100) and `offset`; `stat` has the full counts. Not the mapper's `diff` (section 8). | `Promise<InstanceDiff[]>` |
 | `log({ instanceId?, limit? })` | The sandbox's own commits. | `Promise<InstanceLog[]>` |
 | `saveWork(message)` | Commit every sandbox (skips an unchanged one; safe to repeat). | `Promise<InstanceOutcome[]>` |
 | `previewSync({ includeRows?, rowLimit? })` / `syncFromSource({ force?, resolutions? })` | Pull the source's committed changes into the sandboxes, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
@@ -222,12 +222,13 @@ A source branch other than `main` (a `staging` branch that a person promotes lat
 - **Always pass values as `params`**, never build SQL from data. DDL is ordinary SQL too (`CREATE TABLE`, `CREATE VIEW`, `ALTER`): in a sandbox it is saved and merged like data.
 - **Parallel calls are safe.** `Promise.all` over calls on one workspace works: calls on one database are queued, and writers to one file are serialized. Await every call before `destroy`.
 - **After `mergeBack` the workspace stays usable.** The sandbox still exists; keep working and call `saveWork` and `mergeBack` again. `status()` then shows `behindSource > 0` (the merge commit is on the source only), which is harmless; `syncFromSource()` brings it in if you want a clean picture.
-- **Values:** results use `number`, `string`, `null`, `Uint8Array` (BLOBs; in Node a `Buffer`, which is a `Uint8Array`) and `bigint` only for integers outside the safe range (`9007199254740993n`; pass a `bigint` parameter to write one exactly). `lastInsertRowid` is a number, or a decimal string if out of range. Everything the library builds (outcomes, reports, status, diffs) is JSON-safe; `toJsonValue(rows)` applies the same encoding (bigint to decimal string, BLOB to `{ "$base64": "…" }`).
+- **Values:** results use `number`, `string`, `null`, `Uint8Array` (BLOBs; in Node a `Buffer`, which is a `Uint8Array`) and `bigint` only for integers outside the safe range (`9007199254740993n`; pass a `bigint` parameter to write one exactly). **Parameters** are positional and must be `null`, a number (not `NaN`), a string, a boolean (0/1), a `bigint` within 64 bits, or a `Uint8Array`/typed array; anything else (`undefined`, `Date`, objects, a too-large `bigint`) is `INVALID_ARGUMENT`, and so is a parameter count that does not match the statement. Convert dates yourself (`toISOString()`). `lastInsertRowid` is a number, or a decimal string if out of range. Everything the library builds (outcomes, reports, status, diffs) is JSON-safe; `toJsonValue(rows)` applies the same encoding (bigint to decimal string, BLOB to `{ "$base64": "…" }`).
 - **What the guard refuses** (`NOT_ALLOWED_IN_WORKSPACE`):
   - `dolt_*` functions other than the read-only allowlist `dolt_hashof`, `dolt_hashof_table`, `dolt_hashof_index`, `dolt_hashof_db`, `dolt_hashof_catalog`, `dolt_merge_base`, `dolt_version`;
   - writes to `dolt_nonlocal_tables` and to the per-table `dolt_workspace_<table>`, `dolt_conflicts_<table>` and `dolt_constraint_violations_<table>` tables;
   - `ATTACH`, `DETACH` and `VACUUM`;
-  - assigning the pragmas `query_only`, `busy_timeout`, `trusted_schema`, `writable_schema` (reading any pragma is fine).
+  - `TEMP` tables, views and triggers (they would outlive the call on the connection the host shares with an agent and shadow real tables): create a real table instead;
+  - pragmas outside an allowlist: reading common settings (`PRAGMA foreign_keys`, `user_version`, …) and the schema pragmas with an argument (`table_info(t)`, `table_xinfo`, `index_list`, `index_info`, `foreign_key_list`, `foreign_key_check`, `integrity_check`, `table_list`) is fine, and `foreign_keys` / `defer_foreign_keys` may be assigned (put back after the call). Everything else is refused, including `database_list` and process-wide settings.
   Reading system tables and table-valued functions (`dolt_log`, `dolt_status`, `dolt_diff`, `dolt_branches`) is allowed. `CREATE TRIGGER … BEGIN … END` is fine. `dolt_docs`, `dolt_ignore` and `dolt_tests` are writable like ordinary tables: note that a pattern added to `dolt_ignore` stops matching tables from being saved; `status()` then shows `ignoredChanges: true` and `destroy` refuses with `UNMERGED_WORK`, so such content is never lost silently.
 - **Not supported:** in-memory databases (`UNSUPPORTED_DATABASE`), plain SQLite files (`NOT_A_DOLTLITE_DATABASE`), `file:` URIs, remotes and credentials (use a standalone `DoltLiteInstance`), databases using `dolt_nonlocal_tables`.
 
@@ -260,6 +261,8 @@ Every successful `saveWork` adds a commit to the sandbox and every `mergeBack` a
 | inserted a row | inserted the identical row (same key, same values) | clean |
 | inserted a row | inserted a different row, and together they break a `UNIQUE` (or other) constraint | **constraint violation** (`constraintViolations`, no rows; see 7.9) |
 | changed the schema of a table | changed it differently | **schema conflict** (`schemaConflicts`; cannot be resolved by a plan) |
+| dropped a column | changed a value in that column | **schema conflict** (the description says which column) |
+| inserted a row into a table **without** a primary key | inserted the identical row | clean, and the table holds **two** copies (keyless tables are bags) |
 
 A conflict blocks the whole `mergeBack` (every database), so nothing lands until it is resolved. Rules **between** rows or databases that no single cell shows (an order pointing to a customer a peer deleted) are not conflicts for DoltLite at all: that is what `validate` is for (below).
 
@@ -281,11 +284,11 @@ await ws.mergeBack({
 });
 ```
 
-Rows not named follow their table's choice, then the instance `default`, then `force`. Row-level resolution writes the real table, so its triggers fire. `force: true` makes the sandbox win on conflicting tables and rows **only** (non-conflicting changes on the source are kept); it cannot fix schema conflicts, a changed primary key or constraint violations. `syncFromSource` takes the same `resolutions` (and `force`), with the same meaning of `"sandbox"` and `"source"`.
+Rows not named follow their table's choice, then the instance `default`, then `force`. A table name that does not exist is `INVALID_ARGUMENT` (with a hint when only the case differs). Row-level resolution writes the real table on the branch merged into, so its triggers fire; a trigger the merge **brings in** (not there before) makes the resolution refuse with `NOT_ALLOWED_IN_WORKSPACE` unless you reviewed it and pass `allowNewTriggers: true` in that instance's plan. `force: true` makes the sandbox win on conflicting tables and rows **only** (non-conflicting changes on the source are kept); it cannot fix schema conflicts, a changed primary key or constraint violations. `syncFromSource` takes the same `resolutions` (and `force`), with the same meaning of `"sandbox"` and `"source"`.
 
 **A plan picks whole rows.** Taking `"sandbox"` for a conflicting row writes your entire version of that row, so a change the peer made to **another column of the same row** is lost (and taking `"source"` drops your other columns of that row). Example: you set a price, the peer set the same price differently *and* renamed the product; `take: "sandbox"` keeps your price and silently reverts the name. When columns matter, or the answer is neither side (a third value, a re-numbered key, a merged record), resolve in your own objects instead: 7.9.
 
-**Your own rules, checked at the last moment: `validate`.** `mergeBack({ validate })` calls your function after every instance is prepared and before anything is committed, while every file is still locked. It reads each database **as it will be after the merge** through `view.query(instanceId, sql, params?)` (one read-only, guarded statement per call). Return a list of problems (or throw) and every instance is rolled back:
+**Your own rules, checked at the last moment: `validate`.** `mergeBack({ validate })` calls your function after every instance is prepared and before anything is committed, while every file is still locked. It reads each database **as it will be after the merge** through `view.query(instanceId, sql, params?)` (one read-only, guarded statement per call). Read only through the view: a workspace call from inside `validate` that needs a locked file (`executeInstance`, `saveWork`, `previewMerge`, `mergeBack`, `destroy`) fails at once with `INVALID_ARGUMENT`. Return a list of problems (or throw) and every instance is rolled back:
 
 ```ts
 await ws.mergeBack({
@@ -846,7 +849,7 @@ for (const s of toSql(order(change, [catalog]))) await ws.executeInstance(s.db, 
 | `tables` | Tables the entity writes, in dependency order (needed for ordering when you use `toRows`; implied by `target`). |
 | `keyOf(obj)` | The object's key. Default: taken from the first row `toRows` returns. |
 | `newKey(obj, ctx)` / `assignKey(obj, key)` | Called when an object's key is incomplete (a new object): return the missing key columns, then store them in the object. `ctx.nextInt(db, table, column)` returns one more than the largest value **among the rows the mapper knows about** (read, given as `existing` or `known`, or already handed out), not the next free id in the database. |
-| `validate(obj, ctx)` | Throw to refuse an object. Runs during `diff`. |
+| `validate(obj, ctx)` | Throw to refuse an object. Runs during `diff` (not in `compose`, so stored rows that break a rule can still be loaded and fixed). |
 | `parent` + `attach` + `children` | A child entity: rows hang under a parent entity. `parent: { entity, foreignKey: { childCol: "parentKeyCol" } }`; `attach(parent, child)` puts a child into **any container**; `children(parent)` lists them. New children get their foreign key from the parent; removing a child from its parent deletes its rows. |
 | `link` | A many-to-many table: `{ left, right, attach(left, right), pairs(left) }`. Adding to or removing from a `Set` (or any relation) creates or deletes the link row. |
 | `reference: true` | Read for lookups, one shared instance per key, **never written**. |
@@ -860,7 +863,7 @@ Every entity needs a read side (`fromRow` or `fields`) and, unless it is a `refe
 |---|---|---|
 | `converter<A, B>(read, write)` | anything | your type (money, ids, value objects) |
 | `boolean01` | `0` / `1` (also `0n`, `1n`, `true`, `false`) | `boolean` |
-| `isoDate` | ISO 8601 text; reads anything `new Date()` accepts, **writes** the `toISOString()` form (`2026-01-05T00:00:00.000Z`) | `Date` |
+| `isoDate` | ISO 8601 text; reads anything `new Date()` accepts, except that zone-less date-time text (`2026-01-05 10:00:00`, what SQLite's `datetime()` writes) is read as **UTC**, like SQLite does; **writes** the `toISOString()` form (`2026-01-05T00:00:00.000Z`) | `Date` |
 | `jsonText` | JSON text | the parsed value (written back with `JSON.stringify`, so key order is yours) |
 | `enumOf(["draft", "sent"] as const)` | text, one of the values | the string union |
 | `exactInteger` | any integer (`number` or `bigint`) | `bigint`; written back as `number` when safe, else `bigint` |
@@ -1214,7 +1217,8 @@ const agentApi = ws.agentView();     // hand THIS to the agent, keep `ws`
 ```
 
 - The view has **no** `mergeBack`, `destroy`, `detachInstance`, `attachInstance` or `getInstance`, and `describe`, `listInstances` and `status` leave out file paths. It is a frozen object holding no reference the agent could use to reach the `Workspace`.
-- `syncFromSource` is included because it changes only the sandboxes.
+- `syncFromSource` is included because it changes only the sandboxes, but without `force` or `resolutions` (`NOT_ALLOWED_IN_WORKSPACE`): deciding conflicts is your call, not the agent's. A conflicting sync is refused and reported, so the agent tells you.
+- Conflict detection is **not** a boundary against the agent: after a clean sync it can rewrite any value, also one a colleague just changed. Review `diff()` against the source (7.2) before you merge agent work.
 - The **guard** (section 5) keeps the agent's SQL inside its sandbox; the view keeps it away from the calls that change real branches or end the workspace. Neither replaces file permissions: an agent that can open the files directly is outside the library's control.
 - Give the agent `WORKSPACE_AGENT_GUIDE` (a static guide to the library, written for agents; it explains the view) and let it start from `describe()`. Set a distinct `committer` per agent so its commits are attributable.
 - Your code stays in control: after the agent saves, review (7.2), then `mergeBack` or `destroy({ discard: true })`.
@@ -1260,7 +1264,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `SOURCE_DIRTY` | A source branch has someone's uncommitted changes. They must commit or discard them. |
 | `UNMERGED_WORK` | `destroy`/`detachInstance` would delete unmerged work. Merge it, or pass `discard: true`. |
 | `TRANSACTION_CONTROL_NOT_ALLOWED` | `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` are not allowed across calls. Use one multi-statement string. |
-| `NOT_ALLOWED_IN_WORKSPACE` | The guard refused a function, table, `ATTACH`/`DETACH`/`VACUUM` or pragma assignment (named in the message). |
+| `NOT_ALLOWED_IN_WORKSPACE` | The guard refused a function, table, `ATTACH`/`DETACH`/`VACUUM`, a TEMP object or a pragma outside the allowlist (named in the message); or a row resolution would fire a trigger the merge brings in (`allowNewTriggers`); or the agent view was asked to decide conflicts. |
 | `FILE_NOT_FOUND` | The file does not exist (attach never creates; use `createDatabase`). |
 | `FILE_EXISTS` | `createDatabase` refuses to overwrite. Treat as "already there". |
 | `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, an in-memory or temp database, or one using `dolt_nonlocal_tables`. |

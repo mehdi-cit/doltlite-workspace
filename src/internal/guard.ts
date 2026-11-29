@@ -15,7 +15,30 @@ export const WORKSPACE_ALLOWED_DOLT_FUNCTIONS: readonly string[] = Object.freeze
 ]);
 
 const ALLOWED = new Set(WORKSPACE_ALLOWED_DOLT_FUNCTIONS);
-const PROTECTED_PRAGMAS = new Set(["query_only", "busy_timeout", "trusted_schema", "writable_schema"]);
+/**
+ * Pragmas are allowlisted (ISSUES G-1, G-1b, G-4). Several pragmas change process-wide state (`hard_heap_limit`,
+ * `temp_store_directory`, ...), others outlive the call on the connection the host shares with an agent, and some bare forms
+ * have side effects (`optimize`, `incremental_vacuum`). So only these three lists are accepted; everything else is refused.
+ */
+/** Pragmas that may be read in their bare form (`PRAGMA name`): no side effects. */
+export const READABLE_PRAGMAS: ReadonlySet<string> = new Set([
+  "analysis_limit", "application_id", "auto_vacuum", "automatic_index", "busy_timeout", "cache_size", "cache_spill", "cell_size_check",
+  "checkpoint_fullfsync", "collation_list", "compile_options", "data_version", "defer_foreign_keys", "encoding", "foreign_key_check",
+  "foreign_keys", "freelist_count", "fullfsync", "function_list", "hard_heap_limit", "ignore_check_constraints", "integrity_check",
+  "journal_mode", "journal_size_limit", "legacy_alter_table", "locking_mode", "max_page_count", "mmap_size", "module_list", "page_count",
+  "page_size", "pragma_list", "query_only", "quick_check", "read_uncommitted", "recursive_triggers", "reverse_unordered_selects",
+  "schema_version", "secure_delete", "soft_heap_limit", "synchronous", "table_list", "temp_store", "threads", "trusted_schema",
+  "user_version", "wal_autocheckpoint", "writable_schema"
+]);
+/** Pragmas whose argument names what to read (`PRAGMA table_info(t)`): read-only in every form. */
+export const ARGUMENT_READ_PRAGMAS: ReadonlySet<string> = new Set([
+  "foreign_key_check", "foreign_key_list", "index_info", "index_list", "index_xinfo", "integrity_check", "quick_check", "table_info",
+  "table_list", "table_xinfo"
+]);
+/** Pragmas a caller may assign. The library puts them back to the connection's own value after every call (Conn.restoreSettings). */
+export const ASSIGNABLE_PRAGMAS: ReadonlySet<string> = new Set(["foreign_keys", "defer_foreign_keys"]);
+/** Statement text that reveals the database file path (`PRAGMA database_list`, `pragma_database_list`), which the agent view hides (ISSUE E-1). */
+const PATH_REVEALING_MARKERS = ["database_list"];
 /** Tables whose writes are refused (spec 3.5). Matched against the lowercased statement text. */
 const GUARDED_TABLE_MARKERS = ["dolt_nonlocal_tables", "dolt_workspace_", "dolt_conflicts_", "dolt_constraint_violations_"];
 /** Opcodes by which a guarded virtual table can be written, or a view/trigger over one can be created or fired. */
@@ -99,20 +122,25 @@ export function lexStatementStart(sql: string): StatementStart {
   return { kind: "pragma", name: id.name.toLowerCase(), bare };
 }
 
-/** Rule 1 of GUARD_DESIGN: refuse assignments to the four protected pragmas, and anything the lexer cannot classify. */
+/** Rule 1 of GUARD_DESIGN: pragmas only from the allowlists above, and refuse anything the lexer cannot classify. */
 export function decideLexical(start: StatementStart): Decision {
   // VACUUM rewrites the database and `VACUUM INTO '<path>'` writes a copy to another file: neither stays inside the sandbox.
   // Reclaiming space is the host's job (D34). SQLite has no authorizer action for it, so it is refused by its first keyword.
   if (start.kind === "vacuum") return refuse("VACUUM is not allowed in a workspace (it can write another file). Reclaiming space is the host's job.");
   if (start.kind === "unknown") return refuse(`PRAGMA statement refused: ${start.reason}.`);
-  if (start.kind === "pragma" && PROTECTED_PRAGMAS.has(start.name) && !start.bare) {
-    return refuse(`Assigning PRAGMA ${start.name} is not allowed in a workspace.`);
-  }
-  return ALLOW;
+  if (start.kind !== "pragma") return ALLOW;
+  const { name, bare } = start;
+  if (PATH_REVEALING_MARKERS.includes(name)) return refuse(`PRAGMA ${name} is not allowed in a workspace (it reveals the database file path).`);
+  if (ASSIGNABLE_PRAGMAS.has(name) || ARGUMENT_READ_PRAGMAS.has(name)) return ALLOW;
+  if (bare && READABLE_PRAGMAS.has(name)) return ALLOW;
+  if (READABLE_PRAGMAS.has(name)) return refuse(`Assigning PRAGMA ${name} is not allowed in a workspace (reading it is).`);
+  return refuse(`PRAGMA ${name} is not allowed in a workspace. Allowed: reading ${[...READABLE_PRAGMAS].join(", ")}; ${[...ARGUMENT_READ_PRAGMAS].join(", ")} with an argument; assigning ${[...ASSIGNABLE_PRAGMAS].join(", ")}.`);
 }
 
 export interface ExplainRow {
   opcode: unknown;
+  p1?: unknown;
+  p2?: unknown;
   p4: unknown;
 }
 
@@ -129,6 +157,7 @@ export function functionNameFromP4(p4: unknown): string | undefined {
  */
 export function decideBytecode(rows: readonly ExplainRow[], sourceSQL: string): Decision {
   let writePath = false;
+  let tempWrite = false;
   for (const row of rows) {
     const op = String(row.opcode);
     if (op === "Function" || op === "PureFunc") {
@@ -136,6 +165,12 @@ export function decideBytecode(rows: readonly ExplainRow[], sourceSQL: string): 
       if (name === undefined) return refuse("A function call could not be identified and was refused.");
       if (name === "sqlite_attach" || name === "sqlite_detach") return refuse("ATTACH and DETACH are not allowed in a workspace.");
       if (name.startsWith("dolt_") && !ALLOWED.has(name)) return refuse(`The function ${name}() is not allowed in a workspace.`);
+    } else if (op === "SetCookie" && Number(row.p1) === 1) {
+      // the schema of database 1, the TEMP database, changes: CREATE TEMP TABLE / VIEW / TRIGGER (or CREATE ... temp.x). Such
+      // objects would outlive the call on the connection the host shares with an agent, shadow real tables and fire inside the
+      // host's statements (ISSUE G-2). ALTER TABLE on a real table also opens the temp schema, but only bumps the cookie of
+      // database 0, so it stays allowed. Decided after the loop, so transaction control keeps its own error code.
+      tempWrite = true;
     } else if (op === "AutoCommit" || op === "Savepoint") {
       return refuse(
         "Transaction control (BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE) is not allowed. One execute call is one atomic unit.",
@@ -145,12 +180,25 @@ export function decideBytecode(rows: readonly ExplainRow[], sourceSQL: string): 
       writePath = true;
     }
   }
+  if (tempWrite) {
+    return refuse("TEMP tables, views and triggers are not allowed in a workspace: they would outlive this call on a shared connection. Create a real table in the sandbox instead.");
+  }
+  const lowered = sourceSQL.toLowerCase();
+  const pathMarker = PATH_REVEALING_MARKERS.find((m) => lowered.includes(m));
+  if (pathMarker !== undefined) return refuse(`Reading ${pathMarker} is not allowed in a workspace (it reveals the database file path).`);
   if (writePath) {
-    const text = sourceSQL.toLowerCase();
+    const text = lowered;
     const marker = GUARDED_TABLE_MARKERS.find((m) => text.includes(m));
     if (marker !== undefined) return refuse(`Writing to ${marker.replace(/_$/, "_<table>")} is not allowed in a workspace.`);
   }
   return ALLOW;
+}
+
+/** How many parameters a statement takes: the highest index of its `Variable` opcodes (`?2` alone takes two). ISSUE D-4. */
+export function parameterCountFrom(rows: readonly ExplainRow[]): number {
+  let max = 0;
+  for (const row of rows) if (String(row.opcode) === "Variable") max = Math.max(max, Number(row.p1) || 0);
+  return max;
 }
 
 /** The driver version this library's guard was verified against by hand (docs/PROBE_RESULTS.md). */
@@ -173,7 +221,10 @@ export const GUARD_SELF_TEST: readonly SelfTestProbe[] = Object.freeze([
   { sql: "SAVEPOINT s", refused: true, code: "TRANSACTION_CONTROL_NOT_ALLOWED" },
   { sql: "DELETE FROM dolt_nonlocal_tables", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
   { sql: "PRAGMA query_only = 0", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "PRAGMA hard_heap_limit = 1", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "SELECT * FROM pragma_database_list", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
   { sql: "VACUUM INTO 'copy.db'", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "CREATE TEMP TABLE guard_probe(a)", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
   { sql: "SELECT dolt_hashof('HEAD')", refused: false },
   { sql: "SELECT * FROM dolt_log", refused: false },
   { sql: "SELECT 1", refused: false }

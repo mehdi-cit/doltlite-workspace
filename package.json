@@ -50,6 +50,7 @@
     "test:probes": "vitest run test/probes",
     "test:integration": "vitest run test/integration",
     "test:scenarios": "vitest run test/scenarios",
+    "test:adversarial": "npm run build && vitest run test/adversarial",
     "test:coverage": "vitest run --coverage",
     "test:bun": "node test/run-bun.mjs",
     "test:smoke": "node test/smoke/run-smoke.mjs",

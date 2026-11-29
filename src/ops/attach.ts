@@ -40,6 +40,9 @@ export async function attachInstance(ctx: AttachContext, id: string, filePath: s
       e.instanceId ??= id;
       throw e;
     }
+    if (e instanceof Error && /file is not a database/i.test(e.message)) { // ISSUE A-3
+      throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${filePath} is not a database file (${e.message}). Nothing was changed.`, id);
+    }
     throw annotateError(e, id);
   }
 }
@@ -81,6 +84,12 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
         try {
           await admin.scalar("SELECT dolt_branch(?, ?)", [sandbox, source]);
           created = true;
+        } catch (e) {
+          // another workspace created the same sandbox name between the check above and here (ISSUE L-5)
+          if (e instanceof Error && /already exists/i.test(e.message)) {
+            throw new LibraryError("SANDBOX_EXISTS", `The sandbox branch "${sandbox}" already exists in ${canonical}. Pass resume: true to continue on it.`, id);
+          }
+          throw e;
         } finally {
           release();
         }

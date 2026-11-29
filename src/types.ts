@@ -20,6 +20,12 @@ export interface ResolutionPlan {
   [instanceId: string]: {
     default?: Side;
     tables?: { [table: string]: Side | { rows: RowChoice[] } };
+    /**
+     * Row-level resolution writes the real table, so its triggers fire. A trigger that the merge brings in (not on the branch
+     * being merged into before the merge) could change rows no report showed, so such a resolution is refused unless this is
+     * true (ISSUE G-3). Triggers that were already there are always allowed.
+     */
+    allowNewTriggers?: boolean;
   };
 }
 /**
@@ -89,12 +95,18 @@ export interface InstanceStatus extends InstanceInfo {
   behindSource: number;
   sourceDirty: boolean;
   ignoredChanges: boolean;
+  /**
+   * The source branch no longer exists (someone deleted or renamed it). Nothing can be merged or synced; `unmergedCommits` and
+   * `behindSource` are 0 because there is nothing to compare with. `destroy({ discard: true })` still deletes the sandbox.
+   */
+  sourceMissing: boolean;
 }
 export interface DiffOptions {
   instanceId?: string;
   tables?: string[];
   includeRows?: boolean;
   includeUncommitted?: boolean;
+  /** Rows (or patch statements) per table, default 100. The table's `stat` has the full counts; page with `offset`. */
   limit?: number;
   offset?: number;
   format?: "rows" | "patch";

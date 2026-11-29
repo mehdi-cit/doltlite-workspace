@@ -20,8 +20,13 @@ export async function unmergedKinds(inst: DoltLiteInstance): Promise<string[]> {
   const conn = inst.connection();
   return conn.enqueue(async () => {
     const kinds: string[] = [];
-    const ahead = Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [`${o.sourceBranch}..${o.sandboxBranch}`]));
-    if (ahead > 0) kinds.push(`${ahead} commit(s) not merged into ${o.sourceBranch}`);
+    const sourceExists = Number(await conn.scalar("SELECT count(*) FROM dolt_branches WHERE name = ?", [o.sourceBranch])) > 0;
+    if (!sourceExists) {
+      kinds.push(`the source branch ${o.sourceBranch} no longer exists, so merged work cannot be verified`); // ISSUE M-2
+    } else {
+      const ahead = Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [`${o.sourceBranch}..${o.sandboxBranch}`]));
+      if (ahead > 0) kinds.push(`${ahead} commit(s) not merged into ${o.sourceBranch}`);
+    }
     const dirty = Number(await conn.scalar("SELECT count(*) FROM dolt_status"));
     if (dirty > 0) {
       kinds.push("uncommitted changes");
@@ -70,8 +75,11 @@ export async function deleteSandboxes(
       try {
         if (oldConn !== undefined) await oldConn.enqueue(() => oldConn.close());
         o.conn = undefined;
+        // normally from the source branch; if someone deleted it, from the default branch (ISSUE M-2: otherwise the sandbox could
+        // never be deleted). Without discard, assertNothingUnmerged has already refused that case.
+        const branch = (await sourceExists(inst, o.sourceBranch)) ? o.sourceBranch : undefined;
         const merge = Conn.open({
-          adapter: inst.state.adapter, filePath: inst.filePath, branch: o.sourceBranch, busyTimeoutMs: inst.state.busyTimeoutMs,
+          adapter: inst.state.adapter, filePath: inst.filePath, branch, busyTimeoutMs: inst.state.busyTimeoutMs,
           committer: inst.state.committer, guarded: false, ...(inst.state.clock ? { clock: inst.state.clock } : {})
         });
         try {
@@ -91,6 +99,16 @@ export async function deleteSandboxes(
     release();
   }
   return outcomes;
+}
+
+/** Whether `branch` still exists in the instance's file, read from a short-lived connection on the default branch. */
+async function sourceExists(inst: DoltLiteInstance, branch: string): Promise<boolean> {
+  const conn = Conn.open({ adapter: inst.state.adapter, filePath: inst.filePath, busyTimeoutMs: inst.state.busyTimeoutMs, guarded: false, ...(inst.state.clock ? { clock: inst.state.clock } : {}) });
+  try {
+    return await conn.enqueue(async () => Number(await conn.scalar("SELECT count(*) FROM dolt_branches WHERE name = ?", [branch])) > 0);
+  } finally {
+    await conn.enqueue(() => conn.close());
+  }
 }
 
 /** After a failed deletion, put the instance back on its sandbox if that branch still exists. Best effort. */

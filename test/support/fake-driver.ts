@@ -13,11 +13,12 @@ export function dbError(errcode: number, message: string, errstr = message): Err
 const SQL_WORDS = new Set(["count", "case", "when", "then", "else", "end", "in", "values", "from", "where", "and", "or", "not", "select", "insert", "into", "as"]);
 
 /** A small emulation of SQLite's EXPLAIN output, enough for the guard: function calls, transaction control, ATTACH, virtual-table writes. */
-function emulateExplain(sql: string): { opcode: string; p4: string | null }[] {
+function emulateExplain(sql: string): { opcode: string; p1?: number; p2?: number; p4: string | null }[] {
   const text = sql.replace(/^\s*EXPLAIN\s+/i, "").trim();
   const upper = text.toUpperCase();
-  const rows: { opcode: string; p4: string | null }[] = [{ opcode: "Init", p4: null }];
-  if (/^(BEGIN|COMMIT|END|ROLLBACK)\b/.test(upper)) rows.push({ opcode: "AutoCommit", p4: null });
+  const rows: { opcode: string; p1?: number; p2?: number; p4: string | null }[] = [{ opcode: "Init", p4: null }];
+  if (/^CREATE\s+TEMP(ORARY)?\b/.test(upper)) rows.push({ opcode: "SetCookie", p1: 1, p2: 1, p4: null });
+  else if (/^(BEGIN|COMMIT|END|ROLLBACK)\b/.test(upper)) rows.push({ opcode: "AutoCommit", p4: null });
   else if (/^(SAVEPOINT|RELEASE)\b/.test(upper)) rows.push({ opcode: "Savepoint", p4: "s" });
   else if (/^ATTACH\b/.test(upper)) rows.push({ opcode: "Function", p4: "sqlite_attach(3)" });
   else if (/^(DELETE|INSERT|UPDATE)\b/.test(upper) && /dolt_(nonlocal_tables|workspace_|ignore|docs)/i.test(text)) rows.push({ opcode: "VUpdate", p4: "vtab:1" });

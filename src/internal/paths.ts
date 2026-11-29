@@ -32,6 +32,8 @@ export function canonicalizePath(input: string): string {
     throw new LibraryError("FILE_NOT_FOUND", `The database file does not exist: ${absolute}. The library only creates a database when you call createDatabase.`);
   }
   if (!stat.isFile()) throw new LibraryError("INVALID_ARGUMENT", `Not a file: ${absolute}`);
+  // the driver would silently turn an empty file into a new database (ISSUE A-2): an empty file is never a DoltLite database
+  if (stat.size === 0) throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${absolute} is empty, so it is not a DoltLite database. Create databases with createDatabase.`);
   return fs.realpathSync.native(absolute);
 }
 

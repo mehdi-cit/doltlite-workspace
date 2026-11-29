@@ -1,4 +1,17 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { LibraryError } from "../errors.js";
 import { acquireMany, Mutex } from "./mutex.js";
+
+/**
+ * The files whose write mutexes the current async flow already holds while it runs caller code (a mergeBack `validate` hook).
+ * The mutex is not re-entrant, so asking for one of them again from inside that code would wait forever (ISSUE M-1).
+ */
+const heldByCaller = new AsyncLocalStorage<ReadonlySet<string>>();
+
+/** Run caller code (a validate hook) knowing that this flow holds the mutexes of `paths`. */
+export function runWhileHolding<T>(paths: Iterable<string>, fn: () => T): T {
+  return heldByCaller.run(new Set(paths), fn);
+}
 
 export const REGISTRY_FORMAT_VERSION = 1;
 const REGISTRY_KEY = Symbol.for("doltlite-workspace.registry");
@@ -33,6 +46,13 @@ export function getRegistry(): Registry {
 
 /** The write mutex of one canonical file path. */
 export function mutexFor(canonicalPath: string): Mutex {
+  if (heldByCaller.getStore()?.has(canonicalPath) === true) {
+    throw new LibraryError(
+      "INVALID_ARGUMENT",
+      "This call needs a file that mergeBack has locked, and it was made from inside mergeBack's validate hook, so it would wait forever. " +
+        "Inside validate, read through the view passed to it (view.query); make other workspace calls after mergeBack returns."
+    );
+  }
   const { mutexes } = getRegistry();
   let m = mutexes.get(canonicalPath);
   if (m === undefined) {

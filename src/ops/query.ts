@@ -7,10 +7,41 @@ import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
 import type { DoltLiteInstance } from "../instance.js";
 import type { ExecuteResult } from "../types.js";
 
-function checkParams(params: unknown): unknown[] {
+const MIN_INT64 = -(2n ** 63n);
+const MAX_INT64 = 2n ** 63n - 1n;
+
+/**
+ * Positional parameters only, each a value SQLite stores exactly (ISSUES D-1, D-5, D-6): null, a number other than NaN, a string,
+ * a boolean (stored as 0/1), a bigint within 64 bits, or a Uint8Array or other typed array / DataView (a BLOB of its bytes). Anything else would be stored wrongly without an error: a bigint is wrapped,
+ * NaN and undefined become NULL, and a lone object is read as a map of named parameters.
+ */
+export function checkParams(params: unknown): unknown[] {
   if (params === undefined) return [];
   if (!Array.isArray(params)) throw new LibraryError("INVALID_ARGUMENT", "params must be an array.");
+  params.forEach((value: unknown, i: number) => {
+    const where = `params[${i}]`;
+    if (value === null || typeof value === "string" || typeof value === "boolean" || ArrayBuffer.isView(value)) return; // booleans: 0/1; typed arrays: raw bytes
+    if (typeof value === "number") {
+      if (Number.isNaN(value)) throw new LibraryError("INVALID_ARGUMENT", `${where} is NaN, which SQLite would store as NULL. Pass null if you mean NULL.`);
+      return;
+    }
+    if (typeof value === "bigint") {
+      if (value < MIN_INT64 || value > MAX_INT64) {
+        throw new LibraryError("INVALID_ARGUMENT", `${where} (${value.toString()}n) is outside the 64-bit integer range SQLite stores, so it would be wrapped. Store it as TEXT.`);
+      }
+      return;
+    }
+    if (value === undefined) throw new LibraryError("INVALID_ARGUMENT", `${where} is undefined. Pass null if you mean NULL.`);
+    const kind = typeof value === "object" ? String((Object.getPrototypeOf(value) as { constructor?: { name?: string } } | null)?.constructor?.name ?? "object") : typeof value;
+    throw new LibraryError("INVALID_ARGUMENT", `${where} is a ${kind}. Parameters must be null, a number, a string, a boolean, a bigint or a Uint8Array (convert dates and objects first, for example with toISOString() or JSON.stringify).`);
+  });
   return params;
+}
+
+/** The statement takes exactly as many parameters as were given (ISSUE D-4: too few would bind NULL silently). */
+export function checkParameterCount(parameterCount: number | undefined, given: number, id?: string): void {
+  if (parameterCount === undefined || parameterCount === given) return;
+  throw new LibraryError("INVALID_ARGUMENT", `The statement takes ${parameterCount} parameter(s) but ${given} were given.`, id);
 }
 
 /** The statement text starting at its first significant character (leading whitespace, `;` and comments dropped). */
@@ -56,10 +87,11 @@ export async function runQuery(inst: DoltLiteInstance, sql: string, params?: unk
     return await conn.enqueue(async () => {
       try {
         conn.setQueryOnly(true);
-        const { stmt, remainder } = conn.prepareCaller(text);
+        const { stmt, remainder, parameterCount } = conn.prepareCaller(text);
         if (!isOnlyTrivia(remainder)) {
           throw new LibraryError("INVALID_ARGUMENT", "query accepts exactly one statement. Use execute for several statements.", inst.id);
         }
+        checkParameterCount(parameterCount, bound.length, inst.id);
         stmt.setReadBigInts(true);
         const rows = await conn.withRetry(() => stmt.all(...bound));
         return rows.map((r) => normalizeRow(r));
@@ -102,6 +134,7 @@ async function executeJob(inst: DoltLiteInstance, conn: Conn, text: string, para
   const first = conn.prepareCaller(text);
   let result: ExecuteResult;
   if (isOnlyTrivia(first.remainder)) {
+    checkParameterCount(first.parameterCount, params.length, inst.id);
     result = await executeSingle(conn, first.stmt, params);
     await assertNoNonlocalRules(inst, conn); // backstop: after the fact, the statement already committed
   } else {

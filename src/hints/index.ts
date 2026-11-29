@@ -106,8 +106,8 @@ const rank = (h: ConflictHint) => [h.kind, h.otherBranch ?? "", h.otherState ?? 
 
 class HintsImpl implements Hints {
   private readonly handlers: ((hints: ConflictHint[]) => void)[] = [];
-  private readonly unsubscribe: (() => void)[] = [];
-  private readonly subscribed = new Set<string>();
+  /** One registry subscription per file: file path -> unsubscribe. */
+  private readonly subscribed = new Map<string, () => void>();
   private readonly signatures = new Map<string, string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private stopped = false;
@@ -153,7 +153,7 @@ class HintsImpl implements Hints {
     this.stopped = true;
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
-    for (const off of this.unsubscribe.splice(0)) off();
+    for (const off of this.subscribed.values()) off();
     this.subscribed.clear();
   }
 
@@ -162,8 +162,17 @@ class HintsImpl implements Hints {
     if (this.stopped) return;
     for (const inst of this.ws.allInstances()) {
       if (this.subscribed.has(inst.filePath)) continue;
-      this.subscribed.add(inst.filePath);
-      this.unsubscribe.push(subscribe(inst.filePath, () => this.schedule()));
+      const file = inst.filePath;
+      this.subscribed.set(file, subscribe(file, (event) => {
+        // this workspace left the file (detach or destroy): stop listening, so the process-wide registry does not keep
+        // the workspace alive or call into it forever (ISSUE H-2)
+        if (event.kind === "detached" && event.branch === this.ws.sandboxBranchName) {
+          this.subscribed.get(file)?.();
+          this.subscribed.delete(file);
+          return;
+        }
+        this.schedule();
+      }));
     }
   }
 
@@ -201,7 +210,13 @@ class HintsImpl implements Hints {
           const signature = JSON.stringify(hints);
           if (signature !== this.lastEmitted) {
             this.lastEmitted = signature;
-            for (const h of [...this.handlers]) { try { h(hints); } catch { /* a handler must not break the module */ } }
+            for (const h of [...this.handlers]) {
+              try {
+                // an async handler that rejects must not become an unhandled rejection, which ends a default Node process (ISSUE H-1)
+                const result: unknown = h(hints);
+                if (result instanceof Promise) result.catch(() => undefined);
+              } catch { /* a handler must not break the module */ }
+            }
           }
         } else if (hints !== undefined) {
           this.lastEmitted = "";

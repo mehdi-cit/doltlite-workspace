@@ -14,6 +14,16 @@ export function isCommitHash(value: unknown): value is string {
   return typeof value === "string" && COMMIT_HASH.test(value);
 }
 
+/** SQLite's busy timeout is a C int: larger values would overflow (ISSUE E-3). */
+export const MAX_BUSY_TIMEOUT_MS = 2_147_483_647;
+
+/** A busy timeout in milliseconds. It is also the longest synchronous wait inside COMMIT under contention. */
+export function assertBusyTimeout(value: unknown): number {
+  const ms = assertNonNegativeInt(value, "busyTimeoutMs");
+  if (ms > MAX_BUSY_TIMEOUT_MS) throw new LibraryError("INVALID_ARGUMENT", `busyTimeoutMs must be at most ${MAX_BUSY_TIMEOUT_MS} (SQLite stores it as a 32-bit integer).`);
+  return ms;
+}
+
 /** Validate a numeric pragma value before it is embedded (D32): a non-negative safe integer. */
 export function assertNonNegativeInt(value: unknown, what: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {

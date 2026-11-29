@@ -72,12 +72,38 @@ describe("[T28] guard: lexical pragma check", () => {
     for (const sql of ["SELECT 'VACUUM'", "CREATE TABLE vacuum_log(a)", "SELECT * FROM vacuums"]) expect(decideLexical(lexStatementStart(sql)).allowed).toBe(true);
   });
 
-  it("allows other pragma reads and assignments (spec 3.5) and fails closed on unreadable pragmas", () => {
+  it("allows allowlisted pragma reads and assignments only, and fails closed on unreadable pragmas", () => {
     expect(decideLexical(lexStatementStart("PRAGMA user_version")).allowed).toBe(true);
     expect(decideLexical(lexStatementStart("PRAGMA foreign_keys=1")).allowed).toBe(true);
+    expect(decideLexical(lexStatementStart("PRAGMA defer_foreign_keys = ON")).allowed).toBe(true);
+    expect(decideLexical(lexStatementStart("PRAGMA main.table_info(t)")).allowed).toBe(true);
+    expect(decideLexical(lexStatementStart("PRAGMA integrity_check(5)")).allowed).toBe(true);
     const d = decideLexical(lexStatementStart("PRAGMA"));
     expect(d.allowed).toBe(false);
     expect(decideLexical({ kind: "other" }).allowed).toBe(true);
+  });
+
+  it("[ISSUES G-1, G-1b, G-4, E-1] refuses every pragma outside the allowlists, including bare forms with side effects", () => {
+    const refused = [
+      "PRAGMA hard_heap_limit = 1", "PRAGMA soft_heap_limit=1", "PRAGMA temp_store_directory = '/tmp'", "PRAGMA data_store_directory = 'x'",
+      "PRAGMA case_sensitive_like = ON", "PRAGMA ignore_check_constraints = 1", "PRAGMA user_version = 5", "PRAGMA application_id = 1",
+      "PRAGMA schema_version = 1", "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA journal_mode = OFF", "PRAGMA max_page_count(1)",
+      "PRAGMA optimize", "PRAGMA incremental_vacuum", "PRAGMA shrink_memory", "PRAGMA wal_checkpoint", "PRAGMA database_list",
+      "PRAGMA no_such_pragma", "PRAGMA temp.cache_size = 1", "EXPLAIN PRAGMA hard_heap_limit = 1"
+    ];
+    for (const sql of refused) {
+      const d = decideLexical(lexStatementStart(sql));
+      expect(d.allowed, sql).toBe(false);
+      if (!d.allowed) expect(d.code).toBe("NOT_ALLOWED_IN_WORKSPACE");
+    }
+    for (const sql of ["PRAGMA hard_heap_limit", "PRAGMA journal_mode", "PRAGMA table_list", "PRAGMA foreign_key_check(t)"]) {
+      expect(decideLexical(lexStatementStart(sql)).allowed, sql).toBe(true);
+    }
+  });
+
+  it("[ISSUE E-1] refuses reading the database file path through pragma_database_list", () => {
+    expect(decideBytecode([], "SELECT file FROM pragma_database_list").allowed).toBe(false);
+    expect(decideBytecode([], "SELECT * FROM PRAGMA_DATABASE_LIST").allowed).toBe(false);
   });
 });
 
@@ -167,10 +193,19 @@ describe("[T28] guard: bytecode rules", () => {
       if (/^SAVEPOINT/.test(upper)) return [op("Savepoint", "s")];
       if (/^ATTACH/.test(upper)) return [fn("sqlite_attach", 3)];
       if (/^DELETE FROM DOLT_NONLOCAL/.test(upper)) return [op("VUpdate", "vtab:1")];
+      if (/^CREATE TEMP/.test(upper)) return [{ opcode: "SetCookie", p1: 1, p2: 1, p4: null }];
       return [...sql.matchAll(/\b([A-Za-z_]+)\(/g)].filter((m) => !["CASE", "case"].includes(m[1] as string)).map((m) => fn((m[1] as string).toLowerCase(), 1));
     };
     expect(evaluateGuardSelfTest(rows)).toBeUndefined();
     expect(GUARD_SELF_TEST.length >= 10).toBe(true);
+  });
+
+  it("[ISSUE G-2] refuses a change to the TEMP schema, but keeps BEGIN's own code and allows ALTER on real tables", () => {
+    const temp: ExplainRow = { opcode: "SetCookie", p1: 1, p2: 1, p4: null };
+    expect(decide([temp]).allowed).toBe(false);
+    expect(decide([{ opcode: "SetCookie", p1: 0, p2: 1, p4: null }, { opcode: "Transaction", p1: 1, p2: 1, p4: null }]).allowed).toBe(true); // ALTER TABLE on main
+    const begin = decide([temp, op("AutoCommit")]);
+    expect(begin.allowed === false && begin.code).toBe("TRANSACTION_CONTROL_NOT_ALLOWED");
   });
 
   it("the self-test names the first probe that is decided wrongly: a driver that hides function names, transaction control or writes", () => {

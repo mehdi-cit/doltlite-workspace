@@ -49,6 +49,7 @@ export async function createDatabase(filePath: string, options: CreateDatabaseOp
   }
   const exists = () => fs.existsSync(target);
   const existing = () => new LibraryError("FILE_EXISTS", `${target} already exists. createDatabase never overwrites a file.`);
+  if (exists() && fs.statSync(target).isDirectory()) throw new LibraryError("INVALID_ARGUMENT", `${target} is a folder, not a database file path.`); // ISSUE A-5
   if (exists()) throw existing();
 
   // one creator at a time per path inside this process; the link step below also guards against other processes

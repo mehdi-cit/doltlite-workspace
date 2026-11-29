@@ -61,6 +61,9 @@ function workingSource(): DiffSource {
 
 const placeholders = (n: number) => Array(n).fill("?").join(", ");
 
+/** Rows (or patch statements) per table that diff returns when no `limit` is given. Page with `offset`. */
+export const DEFAULT_DIFF_LIMIT = 100;
+
 async function tablesOf(conn: Conn, src: DiffSource, options: DiffOptions, paging: { limit: number; offset: number }): Promise<TableEntry[]> {
   const summary = await conn.all(`SELECT from_table_name, to_table_name, diff_type FROM dolt_diff_summary(${placeholders(src.args.length)}) ORDER BY 1, 2`, src.args);
   const stats = await conn.all(`SELECT * FROM dolt_diff_stat(${placeholders(src.args.length)}) ORDER BY table_name`, src.args);
@@ -91,7 +94,7 @@ async function tablesOf(conn: Conn, src: DiffSource, options: DiffOptions, pagin
     if (entry.primaryKeyChanged === true) continue;
     if (options.format === "patch") {
       const patchArgs = [...src.args, entry.name];
-      const rows = await conn.all(`SELECT statement FROM dolt_patch(${placeholders(patchArgs.length)}) ORDER BY statement_order`, patchArgs);
+      const rows = await conn.all(`SELECT statement FROM dolt_patch(${placeholders(patchArgs.length)}) ORDER BY statement_order LIMIT ? OFFSET ?`, [...patchArgs, paging.limit, paging.offset]);
       entry.patch = rows.map((r) => String(r.statement));
     } else if (options.includeRows === true) {
       const { from, where, params } = src.rowsFrom(entry.name);
@@ -110,11 +113,13 @@ function statOf(row: Record<string, unknown>): Record<string, number> {
 
 /**
  * What each sandbox changed relative to its source (spec 6.6): tables, optionally rows or a SQL patch, optionally the
- * uncommitted changes as extra entries marked `uncommitted: true`. Paging (`limit`, `offset`) applies to the rows of each table.
+ * uncommitted changes as extra entries marked `uncommitted: true`. Paging (`limit`, default 100, and `offset`) applies to the rows
+ * or patch statements of each table; the table's `stat` gives the full counts.
  */
 export async function diff(instances: DoltLiteInstance[], options: DiffOptions = {}): Promise<InstanceDiff[]> {
   const selected = pickInstances(instances, options.instanceId);
-  const limit = options.limit === undefined ? -1 : assertNonNegativeInt(options.limit, "limit");
+  // bounded by default, like previewMerge: the agent view exposes diff, and a huge table must not be read into memory at once (ISSUE D-3)
+  const limit = options.limit === undefined ? DEFAULT_DIFF_LIMIT : assertNonNegativeInt(options.limit, "limit");
   const offset = options.offset === undefined ? 0 : assertNonNegativeInt(options.offset, "offset");
   if (options.format !== undefined && options.format !== "rows" && options.format !== "patch") {
     throw new LibraryError("INVALID_ARGUMENT", 'format must be "rows" or "patch".');

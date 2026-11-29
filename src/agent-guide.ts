@@ -23,7 +23,9 @@ and mergeBack is all or nothing across every instance.
 The developer may give you the object returned by agentView() instead of the workspace.
 It has queryInstance, executeInstance, describe, listInstances, status, diff, log,
 saveWork, previewMerge, previewSync and syncFromSource. It has no mergeBack: when your work
-is saved and previewMerge reports clean: true, tell the developer it is ready to merge.
+is saved and previewMerge reports clean: true, tell the developer it is ready to merge. It
+cannot decide conflicts either: its syncFromSource refuses force and resolutions. When a sync
+or a preview reports conflicts, tell the developer which tables and rows conflict.
 
 ## Reading the situation
 - describe() returns the sandbox name, the prefix and the status of every instance in one
@@ -68,8 +70,10 @@ NOT_ALLOWED_IN_WORKSPACE:
   such as the log, status and diff tables is fine.
 - writes to the dolt_nonlocal_tables table and to the per-table workspace, conflict and
   constraint-violation tables.
-- ATTACH, DETACH and VACUUM, and assigning the pragmas query_only, busy_timeout, trusted_schema and
-  writable_schema. Reading any pragma is fine.
+- ATTACH, DETACH and VACUUM, and TEMP tables, views and triggers (create a real table instead).
+- pragmas outside a short list: reading the common settings, table_info and the other schema
+  pragmas with an argument, and assigning foreign_keys or defer_foreign_keys (put back after
+  every call) are fine; everything else, including database_list, is refused.
 It refuses transaction control with TRANSACTION_CONTROL_NOT_ALLOWED. A string with several
 statements given to queryInstance is INVALID_ARGUMENT. Version control changes only happen
 through the methods below.

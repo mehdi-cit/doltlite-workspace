@@ -250,7 +250,7 @@ describe("Conn internal helpers", () => {
     const c = open(d);
     const start = d.sqls.length;
     c.restoreSettings(true);
-    expect(d.sqls.slice(start)).toEqual(["PRAGMA query_only = 1", "PRAGMA busy_timeout = 100", "PRAGMA trusted_schema = 0", "PRAGMA writable_schema = 0"]);
+    expect(d.sqls.slice(start)).toEqual(["PRAGMA query_only = 1", "PRAGMA busy_timeout = 100", "PRAGMA trusted_schema = 0", "PRAGMA writable_schema = 0", "PRAGMA foreign_keys = 0", "PRAGMA defer_foreign_keys = 0", "SELECT type, name FROM sqlite_temp_master WHERE type IN ('trigger', 'view', 'table')"]);
     const u = open(new FakeDriver(), { guarded: false });
     const d2 = new FakeDriver();
     const c2 = open(d2, { guarded: false });
@@ -260,9 +260,10 @@ describe("Conn internal helpers", () => {
   });
 
   it("restoreSettings keeps a baseline of 1 if the connection started with it", () => {
-    const d = new FakeDriver((sql) => (/^PRAGMA (trusted_schema|writable_schema)$/.test(sql) ? [{ v: 1 }] : undefined));
+    const d = new FakeDriver((sql) => (/^PRAGMA (trusted_schema|writable_schema|foreign_keys)$/.test(sql) ? [{ v: 1 }] : undefined));
     const c = open(d);
     c.restoreSettings(false);
+    expect(d.sqls).toContain("PRAGMA foreign_keys = 1");
     expect(d.sqls).toContain("PRAGMA trusted_schema = 1");
     expect(d.sqls).toContain("PRAGMA writable_schema = 1");
   });

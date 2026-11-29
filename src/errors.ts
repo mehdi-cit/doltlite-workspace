@@ -34,6 +34,11 @@ export class LibraryError extends Error {
     this.code = code;
     if (instanceId !== undefined) this.instanceId = instanceId;
   }
+
+  /** JSON form for structured logs: Error's own message is not enumerable, so JSON.stringify would drop it (ISSUE E-2). */
+  toJSON(): { name: string; code: LibraryErrorCode; message: string; instanceId?: string; retryable: false } {
+    return { name: this.name, code: this.code, message: this.message, ...(this.instanceId === undefined ? {} : { instanceId: this.instanceId }), retryable: false };
+  }
 }
 
 interface NativeErrorShape {
@@ -73,6 +78,14 @@ export function annotateError(error: unknown, instanceId: string): Error & { ins
   const err = (error instanceof Error ? error : new Error(String(error))) as Error & { instanceId: string; retryable: boolean };
   err.instanceId = instanceId;
   err.retryable = err instanceof LibraryError ? false : isRetryable(err);
+  if (!(err instanceof LibraryError) && !Object.prototype.hasOwnProperty.call(err, "toJSON")) {
+    // keep the message (and the driver's code) when apps log the error as JSON (ISSUE E-2)
+    const native = err as Error & { code?: unknown; errcode?: unknown };
+    Object.defineProperty(err, "toJSON", {
+      value: () => ({ name: native.name, message: native.message, code: native.code, errcode: native.errcode, instanceId: err.instanceId, retryable: err.retryable }),
+      enumerable: false, configurable: true, writable: true
+    });
+  }
   return err;
 }
 

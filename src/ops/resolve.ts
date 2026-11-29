@@ -39,15 +39,54 @@ export function validatePlan(plan: ResolutionPlan | undefined, instanceIds: stri
  * explicit row choice, then the table choice, then the instance `default`, then `force` (= default "sandbox", D3b).
  * Anything left stays a reported conflict. Schema conflicts, primary key changes and constraint violations are never touched.
  */
-export async function applyResolutions(conn: Conn, instanceId: string, direction: Direction, force: boolean, plan: InstancePlan | undefined): Promise<void> {
+/** Every trigger on the connection's main schema, as `name + NUL + sql`, taken before the merge (ISSUE G-3). */
+export async function readTriggers(conn: Conn): Promise<Set<string>> {
+  const rows = await conn.all("SELECT name, sql FROM main.sqlite_master WHERE type = 'trigger'");
+  return new Set(rows.map((r) => `${String(r.name)}\u0000${String(r.sql)}`));
+}
+
+export async function applyResolutions(conn: Conn, instanceId: string, direction: Direction, force: boolean, plan: InstancePlan | undefined, triggersBefore: Set<string> = new Set()): Promise<void> {
   const fallback: Side | undefined = plan?.default ?? (force ? "sandbox" : undefined);
   if (plan === undefined && !force) return;
+  await refuseUnknownTables(conn, instanceId, Object.keys(plan?.tables ?? {}));
   const conflicted = (await conn.all('SELECT "table" AS tbl FROM dolt_conflicts WHERE num_conflicts > 0 ORDER BY "table"')).map((r) => String(r.tbl));
   for (const table of conflicted) {
     const choice = plan?.tables?.[table];
-    if (typeof choice === "object" && choice !== null) await resolveRows(conn, instanceId, table, choice.rows, direction);
+    if (typeof choice === "object" && choice !== null) {
+      if (plan?.allowNewTriggers !== true) await refuseNewTriggers(conn, instanceId, table, triggersBefore);
+      await resolveRows(conn, instanceId, table, choice.rows, direction);
+    }
     const side = typeof choice === "string" ? choice : fallback;
     if (side !== undefined) await resolveTable(conn, table, side, direction);
+  }
+}
+
+/** A plan entry for a table that does not exist would silently resolve nothing, and the default would decide instead (ISSUE R-1). */
+async function refuseUnknownTables(conn: Conn, instanceId: string, named: string[]): Promise<void> {
+  if (named.length === 0) return;
+  const tables = (await conn.all("SELECT name FROM main.sqlite_master WHERE type = 'table'")).map((r) => String(r.name));
+  for (const name of named) {
+    if (tables.includes(name)) continue;
+    const near = tables.find((t) => t.toLowerCase() === name.toLowerCase());
+    throw new LibraryError(
+      "INVALID_ARGUMENT",
+      `resolutions for "${instanceId}" name the table "${name}", which does not exist${near === undefined ? "" : ` (did you mean "${near}"?)`}. Nothing was resolved.`,
+      instanceId
+    );
+  }
+}
+
+/** Row-level resolution fires the table's triggers; refuse when the merge brought in a trigger on it (ISSUE G-3). */
+async function refuseNewTriggers(conn: Conn, instanceId: string, table: string, before: Set<string>): Promise<void> {
+  const rows = await conn.all("SELECT name, sql FROM main.sqlite_master WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE", [table]);
+  const added = rows.filter((r) => !before.has(`${String(r.name)}\u0000${String(r.sql)}`)).map((r) => String(r.name));
+  if (added.length > 0) {
+    throw new LibraryError(
+      "NOT_ALLOWED_IN_WORKSPACE",
+      `Row-level resolution of "${table}" would fire trigger(s) this merge brings in (${added.join(", ")}), which could change rows no report showed. ` +
+        `Review them, then pass allowNewTriggers: true for "${instanceId}", or resolve "${table}" as a whole table ("sandbox" or "source").`,
+      instanceId
+    );
   }
 }
 

@@ -2,7 +2,7 @@
 // (spec 6.3, 6.4; D3, D14, D18, D20, D24, D27, D29). The two directions differ only where spec 6.4 says so.
 import { LibraryError, WorkspaceOperationError, failedOutcome, isRetryable } from "../errors.js";
 import { Conn } from "../internal/connection.js";
-import { lockFiles, notify } from "../internal/registry.js";
+import { lockFiles, notify, runWhileHolding } from "../internal/registry.js";
 import { isCommitHash } from "../internal/sql.js";
 import type { FailureHook } from "../internal/test-hooks.js";
 import type { DoltLiteInstance } from "../instance.js";
@@ -10,7 +10,8 @@ import { normalizeRow } from "../internal/json.js";
 import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
 import type { ConflictReport, InstanceOutcome, MergePreview, MergeValidationView, MergeValidator, ResolutionPlan } from "../types.js";
 import { isClean, readConflictReport } from "./report.js";
-import { applyResolutions, validatePlan, type Direction } from "./resolve.js";
+import { applyResolutions, readTriggers, validatePlan, type Direction } from "./resolve.js";
+import { checkParameterCount, checkParams } from "./query.js";
 
 export interface EngineOptions {
   operation: "mergeBack" | "previewMerge" | "syncFromSource" | "previewSync";
@@ -158,11 +159,22 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
         continue;
       }
       const headBefore = await conn.scalar("SELECT dolt_hashof('HEAD')");
+      const triggersBefore = await readTriggers(conn); // what the branch merged into already had (ISSUE G-3)
       let mergeError: unknown;
       try {
         await conn.scalar("SELECT dolt_merge('--no-ff', '--no-commit', ?)", [slot.other]);
       } catch (e) {
         mergeError = e; // a conflict raises and leaves the transaction open (D27)
+      }
+      // DoltLite refuses "column dropped on one side, its value changed on the other" by raising instead of recording a schema
+      // conflict. It is a schema conflict all the same: report it like one, so previews return it and refusalOf sees "schema" (ISSUE M-3)
+      const droppedColumn = mergeError instanceof Error ? /cannot merge: column '[^']*' of table '([^']+)'/.exec(mergeError.message) : null;
+      if (droppedColumn !== null) {
+        conn.rollback();
+        slot.report = { ...emptyReport(slot), schemaConflicts: [{ table: droppedColumn[1] as string, description: (mergeError as Error).message }] };
+        slot.state = "prepared";
+        hook?.(`afterPrepare:${slot.inst.id}`);
+        continue;
       }
       if (mergeError !== undefined && !conn.isTransaction) throw mergeError; // transaction gone: a real failure
       const headAfter = mergeError === undefined && conn.isTransaction ? await conn.scalar("SELECT dolt_hashof('HEAD')") : headBefore;
@@ -171,7 +183,7 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
       const base = { instanceId: slot.inst.id, sourceBranch: slot.source, sandboxBranch: slot.sandbox, sourceDirty: slot.sourceDirty };
       // an error that explains itself by conflicts, schema conflicts or violations is expected; any other error is a real failure
       if (mergeError !== undefined && isClean(await readConflictReport(conn, base))) throw mergeError;
-      await applyResolutions(conn, slot.inst.id, opts.direction, opts.force, opts.resolutions?.[slot.inst.id]);
+      await applyResolutions(conn, slot.inst.id, opts.direction, opts.force, opts.resolutions?.[slot.inst.id], triggersBefore);
       const report = await readConflictReport(conn, base, opts.includeRows ? opts.rowLimit : undefined);
       slot.report = report;
       slot.state = "prepared";
@@ -197,7 +209,10 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
 
   // ---- validate hook: rules across databases, on the merged data, every file still locked --------------------------
   if (opts.validate !== undefined) {
-    const problems = [...((await opts.validate(validationView(slots))) ?? [])].map(String);
+    const validate = opts.validate;
+    const view = validationView(slots);
+    // the hook runs while every file is locked: a workspace call from inside it that needs one of those locks fails fast (ISSUE M-1)
+    const problems = [...((await runWhileHolding(slots.map((s) => s.inst.filePath), () => validate(view))) ?? [])].map(String);
     if (problems.length > 0) {
       for (const s of slots) s.target?.rollback();
       throw validationError(slots, problems, reports, opts.operation);
@@ -243,12 +258,14 @@ function validationView(slots: Slot[]): MergeValidationView {
       if (slot === undefined || slot.target === undefined) throw new LibraryError("INVALID_ARGUMENT", `validate: no instance "${String(instanceId)}" in this merge.`);
       if (typeof sql !== "string") throw new LibraryError("INVALID_ARGUMENT", "validate: sql must be a string.", instanceId);
       if (!Array.isArray(params)) throw new LibraryError("INVALID_ARGUMENT", "validate: params must be an array.", instanceId);
+      checkParams(params);
       const conn = slot.target;
       const text = sql.slice(skipTrivia(sql));
       try {
         conn.setQueryOnly(true);
-        const { stmt, remainder } = conn.prepareCaller(text, true);
+        const { stmt, remainder, parameterCount } = conn.prepareCaller(text, true);
         if (!isOnlyTrivia(remainder)) throw new LibraryError("INVALID_ARGUMENT", "validate: query accepts exactly one statement.", instanceId);
+        checkParameterCount(parameterCount, params.length, instanceId);
         stmt.setReadBigInts(true);
         return stmt.all(...params).map((r) => normalizeRow(r as Record<string, unknown>));
       } finally {

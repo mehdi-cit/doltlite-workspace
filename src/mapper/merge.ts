@@ -26,7 +26,7 @@ export function merge(sets: readonly ChangeSet[]): ChangeSet {
       if (a === undefined) {
         a = { db: t.db, table: t.table, keyColumns: [...t.keyColumns], inserts: new Map(), updates: new Map(), deletes: new Map() };
         acc.set(id, a);
-      } else if (a.keyColumns.join() !== t.keyColumns.join()) {
+      } else if ([...a.keyColumns].sort().join() !== [...t.keyColumns].sort().join()) { // the same columns in any order (ISSUE X-6)
         throw new ChangeSetConflictError(`Table ${t.db}.${t.table}: the change sets identify its rows by different key columns (${a.keyColumns.join(", ")} and ${t.keyColumns.join(", ")}).`, t.table, {}, t.db);
       }
       add(a, t);

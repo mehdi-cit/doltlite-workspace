@@ -64,6 +64,8 @@ class World {
     if (sql.startsWith('SELECT "table" AS tbl, num_conflicts FROM dolt_conflicts')) {
       return (this.resolved.length > 0 ? [] : s.conflicts ?? []).map((c) => ({ tbl: c.table, num_conflicts: c.count }));
     }
+    if (sql.startsWith("SELECT name FROM main.sqlite_master WHERE type = 'table'")) return [{ name: "t" }, ...(s.conflicts ?? []).map((c) => ({ name: c.table }))];
+    if (sql.startsWith("SELECT name, sql FROM main.sqlite_master WHERE type = 'trigger'")) return [];
     if (sql.startsWith('SELECT "table" AS tbl FROM dolt_conflicts')) return (this.resolved.length > 0 ? [] : s.conflicts ?? []).map((c) => ({ tbl: c.table }));
     if (sql.startsWith('SELECT num_conflicts FROM dolt_conflicts WHERE "table" = ?')) {
       return [{ num_conflicts: s.conflicts?.find((c) => c.table === params[0])?.count ?? 0 }];
@@ -96,7 +98,7 @@ function setup(names: string[], spec: Record<string, FileSpec>, clock?: Clock) {
   const world = new World(spec);
   const instances: DoltLiteInstance[] = names.map((name) => {
     const filePath = path.join(dir, name);
-    fs.writeFileSync(filePath, "");
+    fs.writeFileSync(filePath, "x"); // not empty: canonicalizePath refuses empty files (ISSUE A-2)
     const canonical = fs.realpathSync.native(filePath);
     const conn = Conn.open({ adapter: world.driver, filePath: canonical, branch: "ws-x", busyTimeoutMs: 300, guarded: true, ...(clock ? { clock } : {}) });
     return createOwnedInstance({ id: name.replace(".db", ""), filePath: canonical, adapter: world.driver, busyTimeoutMs: 300, committer: undefined, clock, sandboxBranch: "ws-x", sourceBranch: "main", conn });

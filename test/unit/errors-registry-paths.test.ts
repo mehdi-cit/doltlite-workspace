@@ -124,7 +124,7 @@ describe("paths", () => {
   it("canonicalizes through a symlink so both spellings share one mutex key", () => {
     const dir = makeTempDir();
     const real = path.join(dir, "real.db");
-    fs.writeFileSync(real, "");
+    fs.writeFileSync(real, "x");
     const link = path.join(dir, "link.db");
     let linked = true;
     try { fs.symlinkSync(real, link); } catch { linked = false; } // symlinks may need a privilege on Windows
@@ -134,7 +134,7 @@ describe("paths", () => {
 
   it("resolves relative paths", () => {
     const dir = makeTempDir();
-    fs.writeFileSync(path.join(dir, "rel.db"), "");
+    fs.writeFileSync(path.join(dir, "rel.db"), "x");
     const rel = path.relative(process.cwd(), path.join(dir, "rel.db"));
     expect(canonicalizePath(rel)).toBe(fs.realpathSync.native(path.join(dir, "rel.db")));
   });

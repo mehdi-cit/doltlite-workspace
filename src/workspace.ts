@@ -4,7 +4,8 @@ import { LibraryError, WorkspaceOperationError, annotateError } from "./errors.j
 import { DEFAULT_BUSY_TIMEOUT_MS, type DoltLiteInstance } from "./instance.js";
 import { getRegistry } from "./internal/registry.js";
 import { resolveSandboxName } from "./internal/naming.js";
-import { assertNonNegativeInt } from "./internal/sql.js";
+import { canonicalizePath } from "./internal/paths.js";
+import { assertBusyTimeout } from "./internal/sql.js";
 import { attachInstance } from "./ops/attach.js";
 import { diff, log } from "./ops/diff.js";
 import { mergeBack, previewMerge, type PreviewOptions } from "./ops/merge-back.js";
@@ -27,14 +28,19 @@ export class Workspace {
   private readonly busyTimeoutMs: number;
   private readonly options: WorkspaceOptions;
   private readonly instances = new Map<string, DoltLiteInstance>();
-  private readonly attaching = new Set<string>();
+  /** In-flight attaches: id -> canonical file path. */
+  private readonly attaching = new Map<string, string>();
+  /** In-flight attach calls, which destroy waits for (ISSUE L-1). */
+  private readonly pendingAttaches = new Set<Promise<unknown>>();
+  /** destroy calls run one after the other (ISSUE L-3). */
+  private destroyQueue: Promise<unknown> = Promise.resolve();
 
   constructor(options: WorkspaceOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter) {
     getRegistry(); // an incompatible registry throws here, at first use (D34)
     if (options.committer !== undefined && (typeof options.committer.name !== "string" || options.committer.name.length === 0)) {
       throw new LibraryError("INVALID_ARGUMENT", "committer.name must be a non-empty string.");
     }
-    this.busyTimeoutMs = assertNonNegativeInt(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS, "busyTimeoutMs");
+    this.busyTimeoutMs = assertBusyTimeout(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS);
     const { prefix, name } = resolveSandboxName(options);
     this.prefix = prefix;
     this.sandboxBranchName = name;
@@ -50,19 +56,39 @@ export class Workspace {
   async attachInstance(id: string, filePath: string, options: InstanceAttachOptions = {}): Promise<void> {
     if (typeof id !== "string" || id.length === 0) throw new LibraryError("INVALID_ARGUMENT", "An instance id must be a non-empty string.");
     if (this.instances.has(id) || this.attaching.has(id)) throw new LibraryError("INVALID_ARGUMENT", `An instance with the id "${id}" is already attached.`, id);
-    this.attaching.add(id);
+    let canonical: string;
     try {
-      const instance = await attachInstance(
-        {
-          adapter: this.adapter, busyTimeoutMs: this.busyTimeoutMs, committer: this.options.committer,
-          sandboxBranch: this.sandboxBranchName, defaultSourceBranch: this.options.defaultSourceBranch
-        },
-        id, filePath, options
-      );
-      this.instances.set(id, instance);
+      canonical = canonicalizePath(filePath);
+    } catch (e) {
+      if (e instanceof LibraryError) e.instanceId ??= id;
+      throw e;
+    }
+    // one file, one instance: two instances on one file would share one sandbox branch and its working set, and mergeBack could
+    // never take both write locks (ISSUE A-1)
+    const other = [...this.instances.values()].find((i) => i.filePath === canonical)?.id ?? [...this.attaching].find(([, p]) => p === canonical)?.[0];
+    if (other !== undefined) {
+      throw new LibraryError("INVALID_ARGUMENT", `The file ${canonical} is already attached to this workspace as "${other}". Attach each file once.`, id);
+    }
+    this.attaching.set(id, canonical);
+    const pending = this.#attachFile(id, filePath, options);
+    this.pendingAttaches.add(pending);
+    try {
+      await pending;
     } finally {
+      this.pendingAttaches.delete(pending);
       this.attaching.delete(id);
     }
+  }
+
+  async #attachFile(id: string, filePath: string, options: InstanceAttachOptions): Promise<void> {
+    const instance = await attachInstance(
+      {
+        adapter: this.adapter, busyTimeoutMs: this.busyTimeoutMs, committer: this.options.committer,
+        sandboxBranch: this.sandboxBranchName, defaultSourceBranch: this.options.defaultSourceBranch
+      },
+      id, filePath, options
+    );
+    this.instances.set(id, instance);
   }
 
   getInstance(id: string): DoltLiteInstance {
@@ -160,7 +186,14 @@ export class Workspace {
       saveWork: (message) => this.saveWork(message),
       previewMerge: (options) => this.previewMerge(options),
       previewSync: (options) => this.previewSync(options),
-      syncFromSource: (options) => this.syncFromSource(options)
+      // deciding conflicts is the host's call: with force or resolutions the agent could make its value win and the host's later
+      // previewMerge would look clean (ISSUE G-5). A conflicting sync without them is refused and reported, like a merge.
+      syncFromSource: async (options) => {
+        if (options !== undefined && options !== null && (options.force !== undefined || options.resolutions !== undefined)) {
+          throw new LibraryError("NOT_ALLOWED_IN_WORKSPACE", "The agent view cannot decide conflicts: syncFromSource takes no force or resolutions here. Report the conflicts to the developer.");
+        }
+        return this.syncFromSource(options);
+      }
     };
     return Object.freeze(view);
   }
@@ -196,8 +229,17 @@ export class Workspace {
    * nothing, if any instance has unmerged work. `discard: true` skips that check. Not atomic across files: a partial
    * failure throws WorkspaceOperationError with one outcome per instance, and the call can be repeated.
    */
-  async destroy(options: { discard?: boolean } = {}): Promise<void> {
+  destroy(options: { discard?: boolean } = {}): Promise<void> {
+    // one destroy at a time: a second call waits for the first and then finds nothing left to delete (ISSUE L-3)
+    const run = this.destroyQueue.then(() => this.#destroyNow(options));
+    this.destroyQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #destroyNow(options: { discard?: boolean }): Promise<void> {
     const discard = options.discard === true;
+    // an attach that was in flight when destroy started is part of this workspace too (ISSUE L-1)
+    await Promise.allSettled([...this.pendingAttaches]);
     const instances = this.allInstances();
     if (!discard) await assertNothingUnmerged(instances);
     const outcomes = await deleteSandboxes(instances, discard, (i) => { this.instances.delete(i.id); });

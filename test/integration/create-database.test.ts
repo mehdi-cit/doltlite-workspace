@@ -123,7 +123,7 @@ describe("createDatabase: refusals", () => {
     expect(await code(":memory:")).toBe("UNSUPPORTED_DATABASE");
     expect(await code("")).toBe("UNSUPPORTED_DATABASE");
     expect(await code(42)).toBe("INVALID_ARGUMENT");
-    expect(await code(dir)).toBe("FILE_EXISTS"); // a folder is in the way
+    expect(await code(dir)).toBe("INVALID_ARGUMENT"); // a folder is in the way: not a file path (ISSUE A-5)
     expect(listing(dir)).toEqual([]);
   });
 

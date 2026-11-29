@@ -1,7 +1,7 @@
 import { LibraryError } from "../errors.js";
 import type { IDatabaseConnection, IDatabaseDriverAdapter, IStatement } from "../adapter/types.js";
 import { nativeBusySlice, realClock, withBusyRetry, type Clock } from "./busy.js";
-import { VERIFIED_DRIVER_VERSION, decideBytecode, decideLexical, evaluateGuardSelfTest, lexStatementStart, type ExplainRow } from "./guard.js";
+import { VERIFIED_DRIVER_VERSION, decideBytecode, decideLexical, evaluateGuardSelfTest, lexStatementStart, parameterCountFrom, type ExplainRow } from "./guard.js";
 import { normalizeRow } from "./json.js";
 import { openTarget } from "./paths.js";
 import { JobQueue } from "./queue.js";
@@ -31,6 +31,8 @@ export interface CallerStatement {
   stmt: IStatement;
   sourceSQL: string;
   remainder: string;
+  /** How many parameters the statement takes, known when it was vetted (guarded); undefined on an unguarded connection. */
+  parameterCount?: number;
 }
 
 /**
@@ -48,7 +50,7 @@ export class Conn {
   private readonly clock: Clock;
   private readonly cache = new Map<string, IStatement>();
   private readonly adapter: IDatabaseDriverAdapter;
-  private readonly baseline = { trusted_schema: 0, writable_schema: 0 };
+  private readonly baseline = { trusted_schema: 0, writable_schema: 0, foreign_keys: 0 };
   private closed = false;
 
   private constructor(o: ConnOptions, raw: IDatabaseConnection) {
@@ -77,6 +79,7 @@ export class Conn {
         conn.verifyGuardSupport();
         conn.baseline.trusted_schema = Number(conn.readPragma("trusted_schema"));
         conn.baseline.writable_schema = Number(conn.readPragma("writable_schema"));
+        conn.baseline.foreign_keys = Number(conn.readPragma("foreign_keys"));
       }
     } catch (e) {
       try { raw.close(); } catch { /* keep the original error */ }
@@ -98,7 +101,7 @@ export class Conn {
     return this.queue.run(job);
   }
 
-  private readPragma(name: "trusted_schema" | "writable_schema" | "query_only"): unknown {
+  private readPragma(name: "trusted_schema" | "writable_schema" | "query_only" | "foreign_keys"): unknown {
     const row = this.raw.prepare(`PRAGMA ${name}`).get() as Row | undefined;
     return row === undefined ? 0 : Object.values(row)[0];
   }
@@ -208,13 +211,15 @@ export class Conn {
     }
     const stmt = this.raw.prepare(sql);
     const sourceSQL = stmt.sourceSQL;
+    let parameterCount: number | undefined;
     if (guarded) {
       const rows = this.raw.prepare(`EXPLAIN ${sourceSQL}`).all() as ExplainRow[];
       const decision = decideBytecode(rows, sourceSQL);
       if (!decision.allowed) throw new LibraryError(decision.code, decision.message);
+      parameterCount = parameterCountFrom(rows);
     }
     const remainder = sql.startsWith(sourceSQL) ? sql.slice(sourceSQL.length) : sql.slice(sql.indexOf(sourceSQL) + sourceSQL.length);
-    return { stmt, sourceSQL, remainder };
+    return parameterCount === undefined ? { stmt, sourceSQL, remainder } : { stmt, sourceSQL, remainder, parameterCount };
   }
 
   /** Statement for running caller SQL with native values (big-int mode on, converted by the caller via normalizeRow). */
@@ -233,6 +238,22 @@ export class Conn {
     this.raw.exec(`PRAGMA busy_timeout = ${nativeBusySlice(this.busyTimeoutMs)}`);
     this.raw.exec(`PRAGMA trusted_schema = ${this.baseline.trusted_schema === 1 ? 1 : 0}`);
     this.raw.exec(`PRAGMA writable_schema = ${this.baseline.writable_schema === 1 ? 1 : 0}`);
+    // the only pragmas a caller may assign (guard ASSIGNABLE_PRAGMAS): never let them outlive the call (ISSUE G-4)
+    this.raw.exec(`PRAGMA foreign_keys = ${this.baseline.foreign_keys === 1 ? 1 : 0}`);
+    this.raw.exec("PRAGMA defer_foreign_keys = 0");
+    this.dropTempObjects();
+  }
+
+  /**
+   * Backstop for ISSUE G-2: the guard refuses writes to the TEMP schema, but if a TEMP object ever exists on a guarded connection
+   * it is dropped here, so it can never shadow a real table or fire inside a later call.
+   */
+  private dropTempObjects(): void {
+    const objects = this.raw.prepare("SELECT type, name FROM sqlite_temp_master WHERE type IN ('trigger', 'view', 'table')").all() as Row[];
+    for (const o of objects) {
+      const kind = String(o.type).toUpperCase();
+      this.raw.exec(`DROP ${kind} IF EXISTS temp."${String(o.name).replace(/"/g, '""')}"`);
+    }
   }
 
   /** Close the connection. Safe to call twice. */

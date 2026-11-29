@@ -8,6 +8,8 @@ export function isBytes(v: unknown): v is Uint8Array {
 /** A JSON-stable form of a value, so keys compare the same whatever the integer type or key order. */
 function stable(v: unknown): unknown {
   if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : { $bigint: v.toString() };
+  // an integer number beyond the safe range gets the same form as the bigint of the same value (ISSUE X-5)
+  if (typeof v === "number" && Number.isInteger(v) && !Number.isSafeInteger(v)) return { $bigint: BigInt(v).toString() };
   if (isBytes(v)) return { $hex: Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("") };
   if (v instanceof Date) return { $date: v.toISOString() };
   return v === undefined ? null : v;
@@ -30,14 +32,18 @@ export function pick(row: Row, columns: readonly string[]): Key {
 }
 
 export function hasUnset(key: Key): boolean {
-  return Object.values(key).some((v) => v === undefined || v === null);
+  // NaN is no key: SQLite would store it as NULL (ISSUE X-3)
+  return Object.values(key).some((v) => v === undefined || v === null || (typeof v === "number" && Number.isNaN(v)));
 }
 
 /** Equality for column values: numbers and bigints compare by value, byte arrays by content, dates by time. */
 export function valuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (isBytes(a) && isBytes(b)) return a.length === b.length && a.every((x, i) => x === b[i]);
-  if ((typeof a === "bigint" && typeof b === "number") || (typeof a === "number" && typeof b === "bigint")) return BigInt(a) === BigInt(b);
+  if ((typeof a === "bigint" && typeof b === "number") || (typeof a === "number" && typeof b === "bigint")) {
+    const n = typeof a === "number" ? a : (b as number);
+    return Number.isInteger(n) && BigInt(a as bigint | number) === BigInt(b as bigint | number); // 1.5 is never a bigint (ISSUE X-4)
+  }
   if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
   return false;
 }

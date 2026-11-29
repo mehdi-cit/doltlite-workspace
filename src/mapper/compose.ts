@@ -96,7 +96,7 @@ export function compose<T extends Record<string, unknown[]> = Record<string, unk
     }
   }
 
-  const rows = collect(mapping, roots, { baseline: new Map() });
+  const rows = collect(mapping, roots, { baseline: new Map(), validate: false }); // validate runs in diff, not while loading (ISSUE X-1)
   const frozen = new Map<string, RowTarget>();
   for (const [id, rt] of rows) frozen.set(id, cloneTarget(rt));
   const snapshot: Snapshot = { rows: frozen };

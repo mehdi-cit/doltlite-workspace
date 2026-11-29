@@ -86,7 +86,9 @@ export async function listSandboxes(filePath: string, options: SandboxListOption
 }
 
 /**
- * Delete sandbox branches by name. Only names that start with the prefix are accepted (your own branches are safe). Without
+ * Delete sandbox branches by name. Only names that start with the prefix are accepted, so with the default prefix ("ws-") your own
+ * branches are safe as long as none of them starts with it. A custom prefix widens that: pass one that only sandboxes use (ISSUE A-4).
+ * The default branch can never be deleted. Without
  * `force`, a sandbox with unmerged commits or uncommitted changes is skipped, not deleted. Never delete the sandbox of a
  * workspace that is still running: its next write fails. Returns one entry per name; safe to repeat.
  */
@@ -96,7 +98,7 @@ export async function deleteSandboxes(filePath: string, names: readonly string[]
   checkPrefix(prefix);
   if (!Array.isArray(names)) throw new LibraryError("INVALID_ARGUMENT", "names must be an array of sandbox branch names.");
   for (const n of names) {
-    if (typeof n !== "string" || !n.startsWith(prefix) || n === prefix) throw new LibraryError("INVALID_ARGUMENT", `"${String(n)}" is not a sandbox name (it must start with "${prefix}"). Your own branches are never deleted by this function.`);
+    if (typeof n !== "string" || !n.startsWith(prefix) || n === prefix) throw new LibraryError("INVALID_ARGUMENT", `"${String(n)}" is not a sandbox name (it must start with "${prefix}"). Branches that do not start with the prefix are never deleted by this function.`);
   }
   // each delete runs through execute, which takes this process's write lock on the file
   return withSource(filePath, sourceBranch, adapter, async (inst) => {

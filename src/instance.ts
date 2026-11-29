@@ -3,7 +3,7 @@ import { LibraryError } from "./errors.js";
 import type { Clock } from "./internal/busy.js";
 import { Conn } from "./internal/connection.js";
 import { canonicalizePath } from "./internal/paths.js";
-import { assertNonNegativeInt } from "./internal/sql.js";
+import { assertBusyTimeout } from "./internal/sql.js";
 import * as vc from "./ops/vc.js";
 import { runExecute, runQuery } from "./ops/query.js";
 import type { ConflictReport, ExecuteResult, StatusRow } from "./types.js";
@@ -59,7 +59,7 @@ export class DoltLiteInstance {
     if (typeof this.id !== "string" || this.id.length === 0) throw new LibraryError("INVALID_ARGUMENT", "An instance id must be a non-empty string.");
     this.state = {
       adapter,
-      busyTimeoutMs: assertNonNegativeInt(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS, "busyTimeoutMs"),
+      busyTimeoutMs: assertBusyTimeout(options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS),
       committer: options.committer,
       clock: undefined,
       branch: options.branch,

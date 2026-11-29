@@ -118,19 +118,21 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | Method | What it does |
 |---|---|
 | `createDatabase(path, { schema?, commitMessage?, committer? })` | Create a new DoltLite database file with your schema committed. Never overwrites. A plain function, not a Workspace method. |
-| `attachInstance(id, path, options?)` | Attach a file: resolve the source branch, create (or `resume`) the sandbox. |
+| `attachInstance(id, path, options?)` | Attach a file: resolve the source branch, create (or `resume`) the sandbox. Each file once per workspace (`INVALID_ARGUMENT` otherwise); an empty file is `NOT_A_DOLTLITE_DATABASE`. |
 | `detachInstance(id, { discard? })`, `destroy({ discard? })` | Delete sandbox branches and close connections. Refuse with `UNMERGED_WORK` unless `discard: true`. |
 | `getInstance(id)` | The `DoltLiteInstance` of one attached file. |
 | `queryInstance(id, sql, params?)` | Read-only, exactly one statement. |
-| `executeInstance(id, sql, params?)` | Write; one call is one atomic unit. Returns `{ changes, lastInsertRowid, rows? }`. |
-| `describe()`, `listInstances()`, `status()` | Live facts (each instance has `instanceId`, the same value as `id`): branches, uncommitted changes, unmerged commits, behind-source count, dirty source. |
-| `diff(options?)`, `log(options?)` | What each sandbox changed relative to its source; the sandbox's own commits (`commits` is `LogCommit[]`: `commit_hash`, `committer`, `email`, `date`, `message`). |
+| `executeInstance(id, sql, params?)` | Write; one call is one atomic unit. Returns `{ changes, lastInsertRowid, rows? }`. Parameters: see [Values and JSON](#values-and-json). |
+| `describe()`, `listInstances()`, `status()` | Live facts (each instance has `instanceId`, the same value as `id`): branches, uncommitted changes, unmerged commits, behind-source count, dirty source, and `sourceMissing` when someone deleted the source branch. |
+| `diff(options?)`, `log(options?)` | What each sandbox changed relative to its source (rows or patch statements: at most `limit` per table, default 100; page with `offset`); the sandbox's own commits (`commits` is `LogCommit[]`: `commit_hash`, `committer`, `email`, `date`, `message`). |
 | `saveWork(message)` | Commit every sandbox (best effort, safe to repeat). |
 | `previewSync()` / `syncFromSource(options?)` | Pull the source's committed changes into the sandboxes; a conflict in any instance changes none. |
 | `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch; a refusal in any instance changes none, and a re-run finishes a `partial` one. `mergeBack({ validate })` runs your own rules on the merged data, with every file locked, before anything is committed. |
-| `agentView()` | A narrowed object to hand to an agent: work, save, preview and sync in the sandboxes; no `mergeBack`, `destroy`, attach, or file paths. |
-| `listSandboxes(path)`, `deleteSandboxes(path, names)`, `compactDatabase(path)` | Housekeeping: find and delete leftover sandboxes (only names with the prefix; work is kept unless `force`), and reclaim space (`dolt_gc`, needs the file to itself). Plain functions. |
+| `agentView()` | A narrowed object to hand to an agent: work, save, preview and sync in the sandboxes; no `mergeBack`, `destroy`, attach, or file paths, and no `force` or `resolutions` on its `syncFromSource` (the agent cannot decide conflicts). |
+| `listSandboxes(path)`, `deleteSandboxes(path, names)`, `compactDatabase(path)` | Housekeeping: find and delete leftover sandboxes (only names that start with the prefix, so pass a prefix none of your own branches uses; work is kept unless `force`), and reclaim space (`dolt_gc`, needs the file to itself). Plain functions. |
 | `new DoltLiteInstance(path, adapter, options?)` | Standalone, unguarded use of one file for the host's own tooling. |
+
+Calls that act on every instance (`saveWork`, `mergeBack`, `syncFromSource`) return one outcome per instance, so an empty workspace (after `destroy`) returns `[]`: check `outcomes.length` if that matters to you.
 
 `WORKSPACE_AGENT_GUIDE` (a string) and `describe()` are what you hand to an agent. `toJsonValue(value)` applies the library's JSON encoding to rows. `WORKSPACE_ALLOWED_DOLT_FUNCTIONS` is the guard's allowlist.
 
@@ -208,7 +210,7 @@ await ws.mergeBack({
 });
 ```
 
-Rows not named follow their table's choice, then the instance `default`, then `force`. A row choice whose primary key matches no conflict row is `INVALID_ARGUMENT`; tables without a primary key can only be resolved as a whole. Row-level resolution writes the real table, so **the table's triggers fire**.
+Rows not named follow their table's choice, then the instance `default`, then `force`. A row choice whose primary key matches no conflict row is `INVALID_ARGUMENT`, and so is a table name that does not exist (a typo would otherwise let the `default` decide). Tables without a primary key can only be resolved as a whole. Row-level resolution writes the real table, on the target branch (`main` for `mergeBack`), so **the table's triggers fire**. Triggers that were there before the merge are fine; a trigger the merge brings in (one the sandbox added) could change rows no report showed, so such a resolution is refused with `NOT_ALLOWED_IN_WORKSPACE` unless you review it and pass `allowNewTriggers: true` for that instance (or resolve the table as a whole).
 
 **`force` and `discard`.**
 - `force: true` makes the sandbox win on conflicting tables and rows **only**. Non-conflicting changes made on the source since the sandbox was created are kept. It cannot fix schema conflicts, a changed primary key, or constraint violations (the library never forces a commit past violations). Explicit resolutions win over `force`. `syncFromSource({ force: true })` also keeps the sandbox's work.
@@ -221,6 +223,8 @@ Sandbox branches survive a crash, and `mergeBack` and `syncFromSource` are idemp
 1. Create a new workspace with the **same sandbox name** and attach each instance with `resume: true` and the **same source-branch values** as before. Uncommitted work on the sandbox is still there.
 2. Call `mergeBack()` (or `syncFromSource()`) again. It skips what is done and finishes the rest.
 3. An instance that throws `SANDBOX_MISSING` (the sandbox does not exist there: a crash part-way through attach or destroy, or a wrong name) is attached again **without** `resume` if a fresh sandbox is right. Nothing was created by the failed attempt.
+
+If someone deleted the source branch meanwhile, `status()` reports `sourceMissing: true`; nothing can be merged, `destroy()` refuses with `UNMERGED_WORK` (merged work cannot be verified), and `destroy({ discard: true })` deletes the sandbox.
 
 The library stores nothing about your workspace. **Persist your own workspace configuration** (instance ids, file paths, source branches, the sandbox name) if you want crash recovery. Passing different source branches on resume can merge a sandbox into the wrong branch.
 
@@ -255,11 +259,13 @@ Every call that runs caller-supplied SQL on a workspace (`queryInstance`, `execu
 
 - every `dolt_*` function except the read-only allowlist `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`: `dolt_hashof`, `dolt_hashof_table`, `dolt_hashof_index`, `dolt_hashof_db`, `dolt_hashof_catalog`, `dolt_merge_base`, `dolt_version`. Functions DoltLite adds later are refused until added. Reading system tables and table-valued functions (log, status, diff) is allowed;
 - writes to `dolt_nonlocal_tables` and to the per-table `dolt_workspace_<t>`, `dolt_conflicts_<t>` and `dolt_constraint_violations_<t>` tables (`dolt_docs`, `dolt_ignore`, `dolt_tests` stay writable like ordinary tables);
-- `ATTACH`, `DETACH` and `VACUUM` (which can write a copy of the database to another file), and assigning the pragmas `query_only`, `busy_timeout`, `trusted_schema` and `writable_schema` (reading any pragma is allowed).
+- `ATTACH`, `DETACH` and `VACUUM` (which can write a copy of the database to another file);
+- `TEMP` tables, views and triggers in any spelling: they would outlive the call on the connection that the host and an agent share, shadow real tables and fire inside later statements;
+- pragmas outside an allowlist. Allowed: reading the common settings (`PRAGMA foreign_keys`, `user_version`, `journal_mode`, …), the schema pragmas with an argument (`table_info(t)`, `table_xinfo`, `index_list`, `index_info`, `foreign_key_list`, `foreign_key_check`, `integrity_check`, `quick_check`, `table_list`), and assigning `foreign_keys` or `defer_foreign_keys`, which are put back after every call. Everything else is refused, including process-wide settings such as `hard_heap_limit` and `temp_store_directory`, and `database_list` (it reveals the file path).
 
 Transaction control is refused with `TRANSACTION_CONTROL_NOT_ALLOWED`. After every `execute` the library checks that the connection is still on the sandbox branch. A **standalone `DoltLiteInstance` has no guard**: it is the host's own unrestricted tool (cherry-pick, revert and `dolt_gc` are available there).
 
-How it works (this driver has no `setAuthorizer`): the library prepares `EXPLAIN <statement>` and decides from SQLite's own compiled bytecode (function calls, transaction control, `ATTACH`), checks pragma assignments lexically before anything is prepared (they take effect at prepare time), and re-asserts its pragmas, the active branch and the absence of nonlocal rules after every call. See [docs/GUARD_DESIGN.md](docs/GUARD_DESIGN.md).
+How it works (this driver has no `setAuthorizer`): the library prepares `EXPLAIN <statement>` and decides from SQLite's own compiled bytecode (function calls, transaction control, `ATTACH`), checks pragma assignments lexically before anything is prepared (they take effect at prepare time), and re-asserts its pragmas, the active branch and the absence of nonlocal rules after every call. The pragma allowlists are `READABLE_PRAGMAS`, `ARGUMENT_READ_PRAGMAS` and `ASSIGNABLE_PRAGMAS` in `src/internal/guard.ts`. See [docs/GUARD_DESIGN.md](docs/GUARD_DESIGN.md).
 
 `WORKSPACE_AGENT_GUIDE` is a static guide to the library itself (never DoltLite SQL) for the agents you control, reviewed whenever the public API or the allowlist changes; a unit test checks that every method and error code it names exists and that every public one is named. The library never reads or returns a database's own `AGENT.md`.
 
@@ -270,7 +276,8 @@ The execution guard relies on how the driver reports statements through SQLite's
 ## Values and JSON
 
 - **Native results** (`queryInstance`, `executeInstance` rows): `number`, `string`, `null`, `Uint8Array` for BLOBs, and `bigint` only for integers outside the safe range. `lastInsertRowid` is a number, or a decimal string when out of range.
-- **Everything the library builds itself** (outcomes, reports, status, diffs, logs, hints) is JSON-serializable: a `bigint` becomes a decimal string and a BLOB becomes `{ "$base64": "…" }`. `toJsonValue(value)` applies the same encoding to rows you want to serialize.
+- **Parameters** are positional (`?`, `?2`) and each one is `null`, a number (not `NaN`), a string, a boolean (stored as 0/1), a `bigint` within 64 bits, or a `Uint8Array` / other typed array (a BLOB of its bytes). Anything else is `INVALID_ARGUMENT` before SQLite sees it: otherwise a too-large `bigint` would be wrapped, `NaN` and `undefined` stored as NULL, and a `Date` or object read as named parameters. On the workspace, the number of parameters must match the statement. A lone UTF-16 surrogate in a string is stored as U+FFFD (JavaScript's UTF-8 conversion).
+- **Everything the library builds itself** (outcomes, reports, status, diffs, logs, hints) is JSON-serializable: a `bigint` becomes a decimal string and a BLOB becomes `{ "$base64": "…" }`. `toJsonValue(value)` applies the same encoding to rows you want to serialize. Errors serialize too: `JSON.stringify(error)` keeps `message`, `code`, `instanceId` and `retryable`.
 
 ## Parts of a database you do not use
 
@@ -284,7 +291,9 @@ An app may use only part of a database. Nothing special is needed: attach it, qu
 ## Concurrency, locks and committer identity
 
 - Each workspace opens its own connections per file; one durable writer per file. A process-wide write mutex per canonical file path serializes writers in your process, always acquired in sorted order for multi-file calls, so concurrent merges cannot deadlock. Across processes, a peer waiting for a held lock fails after `busyTimeoutMs`.
-- **A long merge blocks other writers on that file for its whole run**, and an open reader can delay a writer's `COMMIT` up to the busy timeout. `previewMerge` and `previewSync` never change data but take the same write locks for their length and refuse on a dirty source.
+- **A long merge blocks other writers on that file for its whole run**, and an open reader can delay a writer's `COMMIT` up to the busy timeout. DoltLite has one writer per **file**, not per branch: while a peer holds the write lock on `main`, writes to the sandboxes of that file wait too.
+- **The driver is synchronous.** Busy waits run in slices (the longest measured freeze is about 200 ms), but `COMMIT` waits up to `busyTimeoutMs` (at most 2^31−1 ms) in one synchronous call, and DoltLite's own work cannot be split: resolving 30,000 conflicting rows took about 4.6 s and 100,000 rows about 21 s, with the event loop blocked and every file locked. Keep conflicts small, or run large merges in a worker or a separate process.
+- **`validate` reads only through its view.** It runs while `mergeBack` holds every file lock, so a workspace call from inside it that needs one of those locks (`executeInstance`, `saveWork`, `previewMerge`, `mergeBack`, `destroy`) fails at once with `INVALID_ARGUMENT` instead of waiting forever. `previewMerge` and `previewSync` never change data but take the same write locks for their length and refuse on a dirty source.
 - **Committer identity.** `new Workspace({ committer: { name, email? } })` is applied to every connection that can write, so commits and merge commits are attributable. Set a distinct committer per agent. Without it DoltLite records `doltlite` and an empty email.
 - After `discard: true`, another workspace parked on the deleted sandbox can still read, but its writes fail naming the missing branch. Two workspaces on one sandbox branch (both `resume`) get refused writes with `database is locked` instead of silent overwrites.
 - The library runs `dolt_gc` only when you call `compactDatabase(path)`. Deleted sandboxes keep their space until then; it fails, changing nothing, while any other connection has the file open.

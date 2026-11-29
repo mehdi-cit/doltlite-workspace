@@ -75,10 +75,13 @@ describe("table-level resolutions and force (T04, D3a, D3b)", () => {
     expect(rowsOf(w2.file, "SELECT v FROM t WHERE id = 1")).toEqual([{ v: "src1" }]);
   });
 
-  it("without a plan the conflict still blocks, and a plan for another table does not resolve it", async () => {
+  it("without a plan the conflict still blocks, and a plan naming a table that does not exist is refused (ISSUE R-1)", async () => {
     const { ws, file } = await world(CONFLICT_ALL);
-    const err = await thrown<WorkspaceOperationError>(ws.mergeBack({ resolutions: { a: { tables: { other_table: "sandbox" } } } }));
+    const err = await thrown<WorkspaceOperationError>(ws.mergeBack());
     expect(err.reports[0]?.dataConflicts).toEqual([{ table: "t", count: 3 }]);
+    const unknown = await thrown<LibraryError>(ws.mergeBack({ resolutions: { a: { tables: { other_table: "sandbox" } } } }));
+    expect(unknown.code).toBe("INVALID_ARGUMENT");
+    expect(unknown.message).toContain('"other_table", which does not exist');
     expect(rowsOf(file, "SELECT v FROM t WHERE id = 1")).toEqual([{ v: "src1" }]);
   });
 

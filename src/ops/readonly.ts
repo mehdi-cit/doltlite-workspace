@@ -44,14 +44,15 @@ export async function instanceStatus(inst: DoltLiteInstance): Promise<InstanceSt
     const conn = inst.connection();
     return await readOnlyJob(conn, async () => {
       const uncommitted = await readStatusRows(conn);
-      const unmergedCommits = Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [`${o.sourceBranch}..${o.sandboxBranch}`]));
-      const behindSource = Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [`${o.sandboxBranch}..${o.sourceBranch}`]));
+      const sourceMissing = Number(await conn.scalar("SELECT count(*) FROM dolt_branches WHERE name = ?", [o.sourceBranch])) === 0; // ISSUE M-2
+      const unmergedCommits = sourceMissing ? 0 : Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [`${o.sourceBranch}..${o.sandboxBranch}`]));
+      const behindSource = sourceMissing ? 0 : Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [`${o.sandboxBranch}..${o.sourceBranch}`]));
       const sourceDirty = Number(await conn.scalar("SELECT dirty FROM dolt_branches WHERE name = ?", [o.sourceBranch])) === 1;
       let ignoredChanges = false;
       if (uncommitted.length === 0) {
         ignoredChanges = (await conn.scalar("SELECT dolt_hashof_db('WORKING')")) !== (await conn.scalar("SELECT dolt_hashof_db('HEAD')"));
       }
-      return { ...instanceInfo(inst), uncommitted, unmergedCommits, behindSource, sourceDirty, ignoredChanges };
+      return { ...instanceInfo(inst), uncommitted, unmergedCommits, behindSource, sourceDirty, ignoredChanges, sourceMissing };
     });
   } catch (e) {
     if (e instanceof LibraryError) {
