@@ -1,7 +1,15 @@
 # Progress
 
 ## Current phase
-ALL PHASES DONE. Final checklist: see the report. Open issue for the owner: Bun crashes (docs/BUN_CRASH.md).
+ALL PHASES DONE, plus the post-phase work below. Bun: resolved by owner decision, the library is Node only (commit 2a5e9bd; docs/BUN_CRASH.md is history). For a new session, start from `HANDOVER.md` at the repository root.
+
+## After Phase 9 (state on 2026-11-29, commit 48a1212)
+- Added after the phases: runnable examples (`examples/*.mjs`, `examples/ts`), `createDatabase`, the row/object mapper (`src/mapper`, `doltlite-workspace/mapper`), `examples/realistic`, `GUIDE.md` (self-contained guide, shipped and tested), `agentView`, `mergeBack` `validate` hook, sandbox housekeeping (`src/maintenance.ts`), `examples/sophisticated` (built from GUIDE.md alone; `GUIDE-GAPS.md`).
+- Hardening: `docs/TESTING-PLAN.md` executed, 40 issues recorded in `docs/ISSUES-FOUND.md`, all resolved (33 fixed, 1 partly, 6 documented). Spec-level changes: DEVIATIONS 37. Probes: `test/adversarial/` (101 tests, `npm run test:adversarial`, excluded from `npm test`).
+- Final numbers: `npm run check` 620/620, coverage stmts 95.04, branches 87.77, funcs 98.22, lines 97.4; adversarial 101/101; `typecheck:examples` clean; smoke 4/4 on Node 22.12.
+- Not done (production readiness): independent review, Linux/macOS runs, CI, Snyk scan, soak and performance tests, plan items A5 and A7, raising branch coverage back above 90.
+
+The phase notes below are history from the original build.
 
 ## Phase checklist
 - [x] Phase 0: Setup, driver discovery and probes (commit: see `git log`, "phase 0: ...")

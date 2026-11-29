@@ -1,5 +1,7 @@
 # Traceability
 
+> Later additions: every issue in `docs/ISSUES-FOUND.md` (IDs G-, M-, R-, A-, L-, C-, D-, X-, H-, E-) names its test file in `test/adversarial/` (tests are named `FIXED …`, `DOCUMENTED …` or `held: …`, most with the ID; C-2, M-4 and G-6 are covered by the tests their section names); spec changes from them are DEVIATIONS 37.
+
 Updated in each phase. Status after Phase 9 (`hints.test.ts`), Phase 8 (`public-api.test.ts`, `test/smoke/run-smoke.mjs`) and Phase 7 (scenarios in `test/scenarios/`): probes, foundation tests, the integration tests `branch-model`, `query-execute`, `save-status`, `standalone-instance`, `diff-log`, `merge-back`, `resolutions`, `sync` (all under `test/integration/`) and the engine unit tests `test/unit/merge-engine.test.ts`.
 
 ## Spec tests (1 to 37) -> tests
