@@ -120,6 +120,8 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `createDatabase(path, { schema?, commitMessage?, committer? })` | Create a new DoltLite database file with your schema committed. Never overwrites. A plain function, not a Workspace method. |
 | `attachInstance(id, path, options?)` | Attach a file: resolve the source branch, create (or `resume`) the sandbox. Each file once per workspace (`INVALID_ARGUMENT` otherwise); an empty file is `NOT_A_DOLTLITE_DATABASE`. |
 | `detachInstance(id, { discard? })`, `destroy({ discard? })` | Delete sandbox branches and close connections. Refuse with `UNMERGED_WORK` unless `discard: true`. |
+| `executeBatch(id, [{ sql, params? }, …])` | Several parameterized statements as one atomic unit (one transaction); any failure rolls back all of them. |
+| `close()`, `detachInstance(id, { keep: true })` | Close connections and **keep** the sandbox branches and their uncommitted changes (a planned stop; resume later with the same `sandboxBranchName` and `resume: true`). Nothing is checked or deleted. |
 | `getInstance(id)` | The `DoltLiteInstance` of one attached file. |
 | `queryInstance(id, sql, params?)` | Read-only, exactly one statement. |
 | `executeInstance(id, sql, params?)` | Write; one call is one atomic unit. Returns `{ changes, lastInsertRowid, rows? }`. Parameters: see [Values and JSON](#values-and-json). |

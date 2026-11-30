@@ -10,12 +10,12 @@ import { attachInstance } from "./ops/attach.js";
 import { diff, log } from "./ops/diff.js";
 import { mergeBack, previewMerge, type PreviewOptions } from "./ops/merge-back.js";
 import { hookOf } from "./internal/test-hooks.js";
-import { runExecute, runQuery } from "./ops/query.js";
+import { runExecute, runExecuteBatch, runQuery } from "./ops/query.js";
 import { allStatus, listInstances } from "./ops/readonly.js";
 import { saveWork } from "./ops/save.js";
 import { previewSync, syncFromSource } from "./ops/sync.js";
-import { assertNothingUnmerged, deleteSandboxes } from "./ops/teardown.js";
-import type { AgentInstanceStatus, AgentWorkspace, DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, SyncOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
+import { assertNothingUnmerged, closeConnections, deleteSandboxes } from "./ops/teardown.js";
+import type { AgentInstanceStatus, AgentWorkspace, BatchStatement, DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, SyncOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
 
 /**
  * A set of attached DoltLite files, each with a private sandbox branch of the same name (spec 3, 4).
@@ -107,6 +107,14 @@ export class Workspace {
     return runExecute(this.getInstance(id), sql, params);
   }
 
+  /**
+   * Several statements, each with its own parameters, as one atomic unit in one transaction, under the execution guard. Any
+   * failure rolls back all of them. Use it for one logical change that needs several statements (an order and its lines).
+   */
+  async executeBatch(id: string, statements: readonly BatchStatement[]): Promise<ExecuteResult> {
+    return runExecuteBatch(this.getInstance(id), statements);
+  }
+
   /** One-call summary an agent reads next to WORKSPACE_AGENT_GUIDE (D38). */
   async describe(): Promise<WorkspaceDescription> {
     return { sandboxBranch: this.sandboxBranchName, sandboxPrefix: this.prefix, instances: await this.status() };
@@ -175,6 +183,7 @@ export class Workspace {
       sandboxBranch: this.sandboxBranchName,
       queryInstance: (id, sql, params) => this.queryInstance(id, sql, params),
       executeInstance: (id, sql, params) => this.executeInstance(id, sql, params),
+      executeBatch: (id, statements) => this.executeBatch(id, statements),
       describe: async () => {
         const d = await this.describe();
         return { sandboxBranch: d.sandboxBranch, sandboxPrefix: d.sandboxPrefix, instances: d.instances.map((i): AgentInstanceStatus => strip(i)) };
@@ -206,10 +215,19 @@ export class Workspace {
   /**
    * Delete one instance's sandbox branch and close its connection, only if nothing is unmerged (D11).
    * `discard: true` skips the check and uses -D. A refused or failed detach leaves the instance attached.
+   * `keep: true` closes the connection and KEEPS the sandbox branch (nothing is checked or deleted): attach the file again
+   * later with `resume: true`, in this workspace or in a new one with the same sandboxBranchName.
    */
-  async detachInstance(id: string, options: { discard?: boolean } = {}): Promise<void> {
+  async detachInstance(id: string, options: { discard?: boolean; keep?: boolean } = {}): Promise<void> {
     const instance = this.getInstance(id);
     const discard = options.discard === true;
+    if (options.keep === true) {
+      if (discard) throw new LibraryError("INVALID_ARGUMENT", "detachInstance takes keep or discard, not both: keep closes the connection and keeps the sandbox, discard deletes it.", id);
+      const outcomes = await closeConnections([instance], (i) => { this.instances.delete(i.id); });
+      const failed = outcomes[0];
+      if (failed?.status === "failed") throw annotateError((failed as unknown as { cause: unknown }).cause, id);
+      return;
+    }
     try {
       if (!discard) await assertNothingUnmerged([instance]);
       const outcomes = await deleteSandboxes([instance], discard, (i) => { this.instances.delete(i.id); });
@@ -234,6 +252,28 @@ export class Workspace {
     const run = this.destroyQueue.then(() => this.#destroyNow(options));
     this.destroyQueue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Close every connection and KEEP every sandbox branch, with its saved commits and uncommitted changes (they live in the
+   * files). Use it to end a process without losing work: a later run attaches the same files with the same sandboxBranchName
+   * and `resume: true`. Nothing is checked or deleted, so it is safe at any time, also after a partial mergeBack. Waits for
+   * in-flight attaches and calls. Not atomic across files: a failure throws WorkspaceOperationError (operation "close") with
+   * one outcome per instance, and the call can be repeated. Afterwards the workspace has no instances; it can attach again.
+   */
+  close(): Promise<void> {
+    const run = this.destroyQueue.then(() => this.#closeNow());
+    this.destroyQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  async #closeNow(): Promise<void> {
+    await Promise.allSettled([...this.pendingAttaches]);
+    const outcomes = await closeConnections(this.allInstances(), (i) => { this.instances.delete(i.id); });
+    const failures = outcomes.filter((o) => o.status === "failed");
+    if (failures.length > 0) {
+      throw new WorkspaceOperationError("close", `${failures.length} of ${outcomes.length} connection(s) could not be closed. Call close again to retry.`, outcomes);
+    }
   }
 
   async #destroyNow(options: { discard?: boolean }): Promise<void> {

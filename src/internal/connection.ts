@@ -66,6 +66,8 @@ export class Conn {
   /** Open `<file>@<branch>`, set the busy slice and the committer (trap 21), and verify the guard's driver support. */
   static open(o: ConnOptions): Conn {
     assertNonNegativeInt(o.busyTimeoutMs, "busyTimeoutMs");
+    // a branch open on a file that is not a database of this driver would create a stray "<file>@<branch>" file (ISSUE A-5)
+    if (o.branch !== undefined) o.adapter.assertDatabaseFile?.(o.filePath, o.busyTimeoutMs);
     const target = o.branch === undefined ? o.filePath : openTarget(o.filePath, o.branch);
     const raw = o.adapter.open(target, o.readOnly === true ? { readOnly: true } : undefined);
     const conn = new Conn(o, raw);

@@ -73,6 +73,8 @@ export interface ExecuteResult {
   lastInsertRowid: number | string;
   rows?: unknown[];
 }
+/** One statement of `executeBatch`: exactly one SQL statement and its positional parameters. */
+export interface BatchStatement { sql: string; params?: unknown[] }
 
 export interface WorkspaceDescription {
   sandboxBranch: string;
@@ -143,6 +145,7 @@ export interface AgentWorkspace {
   readonly sandboxBranch: string;
   queryInstance(id: string, sql: string, params?: unknown[]): Promise<unknown[]>;
   executeInstance(id: string, sql: string, params?: unknown[]): Promise<ExecuteResult>;
+  executeBatch(id: string, statements: readonly BatchStatement[]): Promise<ExecuteResult>;
   describe(): Promise<AgentWorkspaceDescription>;
   listInstances(): Promise<AgentInstanceInfo[]>;
   status(): Promise<AgentInstanceStatus[]>;

@@ -5,7 +5,7 @@ import { integerToResult, normalizeRow } from "../internal/json.js";
 import { mutexFor } from "../internal/registry.js";
 import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
 import type { DoltLiteInstance } from "../instance.js";
-import type { ExecuteResult } from "../types.js";
+import type { BatchStatement, ExecuteResult } from "../types.js";
 
 const MIN_INT64 = -(2n ** 63n);
 const MAX_INT64 = 2n ** 63n - 1n;
@@ -119,6 +119,63 @@ export async function runExecute(inst: DoltLiteInstance, sql: string, params?: u
     return await conn.enqueue(async () => {
       try {
         return await executeJob(inst, conn, text, bound);
+      } finally {
+        conn.restoreSettings(false);
+      }
+    });
+  } catch (e) {
+    return rethrow(e, inst.id);
+  } finally {
+    release?.();
+  }
+}
+
+/**
+ * Several statements, each with its own parameters, as ONE atomic unit: one BEGIN IMMEDIATE / COMMIT, each statement vetted by
+ * the guard just before it runs, and any failure rolls back all of them. Each entry must hold exactly one statement. An empty
+ * list does nothing. Takes the file mutex first, then the connection queue (like runExecute).
+ */
+export async function runExecuteBatch(inst: DoltLiteInstance, statements: readonly BatchStatement[]): Promise<ExecuteResult> {
+  let release: (() => void) | undefined;
+  try {
+    if (!Array.isArray(statements)) throw new LibraryError("INVALID_ARGUMENT", "executeBatch takes an array of { sql, params? }.");
+    const jobs = statements.map((s, i) => {
+      if (typeof s !== "object" || s === null) throw new LibraryError("INVALID_ARGUMENT", `statements[${i}] must be an object { sql, params? }.`);
+      try {
+        return { text: startOf(s.sql), params: checkParams(s.params) };
+      } catch (e) {
+        if (e instanceof LibraryError) e.message = `statements[${i}]: ${e.message}`;
+        throw e;
+      }
+    });
+    const conn = inst.connection();
+    if (jobs.length === 0) return { changes: 0, lastInsertRowid: 0 };
+    release = await mutexFor(inst.filePath).acquire();
+    return await conn.enqueue(async () => {
+      try {
+        await conn.beginImmediate();
+        let result: ExecuteResult;
+        try {
+          const before = Number(await conn.scalar("SELECT total_changes()"));
+          for (const [i, job] of jobs.entries()) {
+            const prepared = conn.prepareCaller(job.text);
+            if (!isOnlyTrivia(prepared.remainder)) {
+              throw new LibraryError("INVALID_ARGUMENT", `statements[${i}] holds more than one statement; give each statement its own entry.`, inst.id);
+            }
+            checkParameterCount(prepared.parameterCount, job.params.length, inst.id);
+            prepared.stmt.run(...job.params);
+          }
+          const after = Number(await conn.scalar("SELECT total_changes()"));
+          const lastId = await conn.scalar("SELECT last_insert_rowid()");
+          await assertNoNonlocalRules(inst, conn); // inside the transaction: a rule is rolled back with everything else
+          await conn.commit();
+          result = { changes: after - before, lastInsertRowid: integerToResult(lastId as number | bigint) };
+        } catch (e) {
+          conn.rollback();
+          throw e;
+        }
+        await assertOnSandbox(inst, conn);
+        return result;
       } finally {
         conn.restoreSettings(false);
       }

@@ -101,6 +101,39 @@ export async function deleteSandboxes(
   return outcomes;
 }
 
+/**
+ * Close the sandbox connection of every given instance and KEEP the sandbox branches (and their uncommitted changes, which
+ * live in the file). Waits for calls already queued on each connection and for in-flight writers of each file (the file
+ * mutexes), so it never cuts a call in half. Nothing is checked or deleted, so it cannot lose work. `onClosed` is called for
+ * each instance whose connection is closed. The same workspace can attach the files again later with `resume: true`.
+ */
+export async function closeConnections(
+  instances: DoltLiteInstance[],
+  onClosed: (inst: DoltLiteInstance) => void
+): Promise<InstanceOutcome[]> {
+  const outcomes: InstanceOutcome[] = [];
+  const release = await lockFiles(instances.map((i) => i.filePath));
+  try {
+    for (const inst of instances) {
+      const o = owner(inst);
+      const conn = o.conn;
+      try {
+        if (conn !== undefined && !conn.isClosed) await conn.enqueue(() => conn.close());
+        o.conn = undefined;
+        onClosed(inst);
+        // for the hints module this workspace has left the file (it stops listening); the sandbox branch itself stays
+        notify({ kind: "detached", filePath: inst.filePath, branch: o.sandboxBranch });
+        outcomes.push({ instanceId: inst.id, status: "succeeded", detail: `connection closed; sandbox branch ${o.sandboxBranch} kept` });
+      } catch (e) {
+        outcomes.push(failedOutcome(inst.id, e, `could not close the connection of ${inst.id}`));
+      }
+    }
+  } finally {
+    release();
+  }
+  return outcomes;
+}
+
 /** Whether `branch` still exists in the instance's file, read from a short-lived connection on the default branch. */
 async function sourceExists(inst: DoltLiteInstance, branch: string): Promise<boolean> {
   const conn = Conn.open({ adapter: inst.state.adapter, filePath: inst.filePath, busyTimeoutMs: inst.state.busyTimeoutMs, guarded: false, ...(inst.state.clock ? { clock: inst.state.clock } : {}) });

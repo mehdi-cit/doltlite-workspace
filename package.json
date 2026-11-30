@@ -44,6 +44,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "pack": "npm run build && npm pack",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run test/unit",

@@ -56,6 +56,13 @@ The library never calls an LLM or any network service. It is plain code you call
 npm install doltlite-workspace @dolthub/doltlite
 ```
 
+- **Installing from a local tarball (the package is not on a registry).** In the library's folder, run `npm run pack`: it builds `dist/` and runs `npm pack`, which writes `doltlite-workspace-<version>.tgz` (for example `doltlite-workspace-0.1.0.tgz`) next to `package.json`. The tarball holds only what `files` lists (`dist`, `README.md`, `GUIDE.md`) plus `package.json`. In your application, install it together with the driver:
+
+  ```sh
+  npm install ../path/to/doltlite-workspace/doltlite-workspace-0.1.0.tgz @dolthub/doltlite@0.51.15
+  ```
+
+  npm records it as `"doltlite-workspace": "file:../path/to/doltlite-workspace/doltlite-workspace-0.1.0.tgz"`. The tarball is a copy: after a library change, run `npm run pack` again and reinstall it in the application (`npm install <same .tgz path>`). Prefer a tarball over `file:../path/to/doltlite-workspace` (a folder link): a linked folder resolves `@dolthub/doltlite` from the library's own `node_modules`, so your application could end up with two copies of the driver.
 - `@dolthub/doltlite` is a **peer dependency** (range `>=0.51.15 <1.0.0`). The first time a workspace connection is opened, the library runs a self-test on the installed driver. A driver it cannot guard is refused with `UNSUPPORTED_DRIVER` and a message that says what to do.
 - **Node `>=22.12.0`.** Node only: Bun is not supported (the driver can crash Bun at random). Stock `better-sqlite3` and `bun:sqlite` have no version control and do not work.
 - The package is **ESM-only** with no top-level `await`:
@@ -154,8 +161,10 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 |---|---|---|
 | `attachInstance(id, path, { sourceBranch?, config?, resume? })` | Resolve the source branch, create the sandbox (or `resume` an existing one). Never creates a file; an empty file is `NOT_A_DOLTLITE_DATABASE`. Each file at most once per workspace (`INVALID_ARGUMENT`). | `Promise<void>` |
 | `detachInstance(id, { discard? })` / `destroy({ discard? })` | Delete sandbox branch(es), close connections. Refuses with `UNMERGED_WORK` if work would be lost, unless `discard: true`. | `Promise<void>` |
+| `close()` / `detachInstance(id, { keep: true })` | Close the connection(s) and **keep** the sandbox branch(es) with their saved commits and uncommitted changes. Nothing is checked or deleted, so it is safe at any time (also after a `partial` merge). Waits for in-flight attaches and calls. Resume later with the same `sandboxBranchName` and `attachInstance(…, { resume: true })` (7.4). `keep` with `discard` is `INVALID_ARGUMENT`; a failed `close` throws `WorkspaceOperationError` (operation `"close"`) and can be repeated. | `Promise<void>` |
 | `queryInstance(id, sql, params?)` | One read-only statement. | `Promise<unknown[]>` |
 | `executeInstance(id, sql, params?)` | A write. One call is one atomic unit. | `Promise<{ changes, lastInsertRowid, rows? }>` |
+| `executeBatch(id, [{ sql, params? }, …])` | Several statements, **each with its own parameters**, as one atomic unit (one transaction): any failure, guard refusal included, rolls back all of them. Each entry holds exactly one statement. An empty list does nothing. Also on `agentView()` and on a standalone `DoltLiteInstance` (`instance.executeBatch([...])`). | `Promise<{ changes, lastInsertRowid }>` |
 | `describe()` | Sandbox name, prefix and the status of every instance. | `Promise<WorkspaceDescription>` |
 | `listInstances()` | `{ id, instanceId, filePath, sandboxBranch, sourceBranch }` per instance. | `Promise<InstanceInfo[]>` |
 | `status()` | Per instance: `uncommitted` tables, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`, `sourceMissing` (someone deleted the source branch: nothing can merge; `destroy({ discard: true })` still works). | `Promise<InstanceStatus[]>` |
@@ -217,6 +226,7 @@ A source branch other than `main` (a `staging` branch that a person promotes lat
 
 - **`queryInstance`** accepts exactly one statement and runs it read-only. Rows come back as plain objects.
 - **`executeInstance`** with one statement and `params` runs it atomically. With several statements in one string (no parameters allowed) they run in one transaction; if one fails the whole string is rolled back.
+- **`executeBatch`** runs several statements with parameters atomically: `await ws.executeBatch("orders", [{ sql: "INSERT INTO orders(id, customer_id, status) VALUES (?, ?, 'new')", params: [7, "cust-0001"] }, { sql: "INSERT INTO order_lines(order_id, line_no, qty) VALUES (?, 1, ?)", params: [7, 2] }])`. Use it for one logical change that needs several statements, so a crash or an error can never leave half of it in the sandbox. With the mapper: `const stmts = toSql(order(change, mappings))`, then one `executeBatch` per database with that database's statements, in order (statements of different databases cannot share a transaction; the merge is still all or nothing).
 - **There is no `BEGIN`/`COMMIT` across calls** (`TRANSACTION_CONTROL_NOT_ALLOWED`). The whole sandbox is your transaction: it is merged all or nothing, and a failed sequence is simply discarded.
 - **Writes change the working set, not history.** They become history at `saveWork`.
 - **Always pass values as `params`**, never build SQL from data. DDL is ordinary SQL too (`CREATE TABLE`, `CREATE VIEW`, `ALTER`): in a sandbox it is saved and merged like data.
@@ -427,6 +437,7 @@ async function runJob(job: Job, work: (ws: Workspace) => Promise<void>, save: (j
 - Make `work` idempotent: write absolute values (`UPDATE … SET qty = 5`), use `INSERT … ON CONFLICT DO UPDATE` or check-then-insert, or start from a clean sandbox (if the job is still `started`, `destroy({ discard: true })` the resumed sandbox first and re-attach fresh, so the work never runs twice on top of itself).
 - `mergeBack` and `syncFromSource` are idempotent: already-merged files are reported as `skipped`.
 - A missing sandbox for a job in state `merged` means it was already destroyed: just mark the job `done`.
+- **A planned stop** (shutdown, deploy, a job paused for a person's answer, a test that restarts in the same process): `saveWork` if you want a checkpoint, then **`await ws.close()`**. It closes the connections (so the files can be moved or deleted, also on Windows) and keeps every sandbox and its uncommitted changes; never use `destroy` here. The next run resumes exactly as after a kill (below). `close` is also the right way to stop after a `partial` merge: the next run's `mergeBack()` finishes it.
 - **After a hard kill** (no `destroy`, no `finally`): the restart attaches with the same name, gets `SANDBOX_EXISTS`, and resumes with `resume: true`. The resumed sandbox holds the saved commits **and the unsaved edits** of the killed run (`status()` lists them in `uncommitted`); decide whether to `saveWork` them (when your step is idempotent) or to start the step again from a clean sandbox. The lock sidecar `.<name>.db-lock` is left next to the file; leave it alone, it does not block reopening.
 - **Detecting a crash inside a step.** Write the job state only after the `saveWork` that completes a step. On resume, compare the job record with `status()`: stored decisions for a step whose state was not reached, plus `behindSource === 0`, means the sync of that step already happened (re-compose and re-apply the stored decisions: they set absolute values); `behindSource > 0` means it did not (redo the step from the sync).
 - A job that **asks questions** (conflict decisions, approvals, 7.9) stores every answer in the job record as soon as it has it (they are JSON), together with the state it reached ("constraints fixed", "conflicts resolved and saved"). A resumed job reuses the stored answers instead of asking again; its saved work is already in the resumed sandbox, so it continues with the next merge attempt. A change set you persisted (`serializeChangeSet`) can be kept in the same record as the audit trail.
@@ -1158,7 +1169,7 @@ A standalone connection may be open on a file while a workspace has it attached 
 
 Then assert the merge is refused (a conflict, a constraint violation, or your `validate` problems), that no database moved (heads equal what the peer left), and, after your resolution, the exact final rows: yours where you won, the peer's where they won, and the peer's other changes intact.
 
-**Always close what you open** (`destroy`, `DoltLiteInstance.close`, `hints.stop()`), especially on Windows where open files cannot be deleted.
+**Always close what you open** (`destroy` or `close`, `DoltLiteInstance.close`, `hints.stop()`), especially on Windows where open files cannot be deleted.
 
 ---
 
@@ -1247,7 +1258,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 
 | Field | Meaning |
 |---|---|
-| `operation` | `"attachInstance"`, `"saveWork"`, `"syncFromSource"`, `"previewSync"`, `"mergeBack"`, `"previewMerge"` or `"destroy"`. |
+| `operation` | `"attachInstance"`, `"saveWork"`, `"syncFromSource"`, `"previewSync"`, `"mergeBack"`, `"previewMerge"`, `"destroy"` or `"close"`. |
 | `outcomes` | One `InstanceOutcome` per instance (`succeeded`, `failed`, `skipped`, with `detail` and `error`). |
 | `reports` | For merges and syncs: one `ConflictReport` per instance. |
 | `partial` | `true` when some instances completed and others failed: the files are in different states. Do not discard; run the same call again. |
@@ -1267,7 +1278,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `NOT_ALLOWED_IN_WORKSPACE` | The guard refused a function, table, `ATTACH`/`DETACH`/`VACUUM`, a TEMP object or a pragma outside the allowlist (named in the message); or a row resolution would fire a trigger the merge brings in (`allowNewTriggers`); or the agent view was asked to decide conflicts. |
 | `FILE_NOT_FOUND` | The file does not exist (attach never creates; use `createDatabase`). |
 | `FILE_EXISTS` | `createDatabase` refuses to overwrite. Treat as "already there". |
-| `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, an in-memory or temp database, or one using `dolt_nonlocal_tables`. |
+| `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, a file that is not a database at all, an in-memory or temp database, or one using `dolt_nonlocal_tables`. Raised by `attachInstance`, `listSandboxes`, `deleteSandboxes` and a standalone `DoltLiteInstance` opened on a branch; nothing is created next to the file. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot be guarded. Install the verified version or update the library. |
 | `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder, a branch name without the sandbox prefix for `deleteSandboxes`…). |
 
@@ -1284,6 +1295,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | My change isn't visible in the real database | Nothing is real until `mergeBack`. Check `ws.status()` and `ws.diff()`. |
 | `mergeBack` failed with `partial: true` | Some files merged. Keep the workspace and call `mergeBack()` again; never `destroy({ discard: true })` here. |
 | I destroyed the workspace and lost my work | `destroy` refuses with `UNMERGED_WORK` unless you pass `discard: true`; only discard when nothing was merged and you mean it. |
+| How do I shut down (or restart in the same process) without losing unmerged work? | `await ws.close()`: it closes the connections and keeps every sandbox and its uncommitted changes. Resume with the same `sandboxBranchName` and `attachInstance(…, { resume: true })` (7.4). `destroy` would delete the sandboxes. |
 | `SANDBOX_EXISTS` on start | A previous run crashed and left its sandbox. Resume it (7.4), or attach with `resume: true` and `destroy({ discard: true })` to throw it away, or let housekeeping (7.8) remove it. |
 | The file keeps growing | Delete leftover sandboxes and run `compactDatabase` when nothing else has the file open (7.8). |
 | Can I use a transaction across several `executeInstance` calls? | No (`TRANSACTION_CONTROL_NOT_ALLOWED`). The whole sandbox is the transaction: it is merged all or nothing. |

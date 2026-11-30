@@ -5,8 +5,8 @@ import { Conn } from "./internal/connection.js";
 import { canonicalizePath } from "./internal/paths.js";
 import { assertBusyTimeout } from "./internal/sql.js";
 import * as vc from "./ops/vc.js";
-import { runExecute, runQuery } from "./ops/query.js";
-import type { ConflictReport, ExecuteResult, StatusRow } from "./types.js";
+import { runExecute, runExecuteBatch, runQuery } from "./ops/query.js";
+import type { BatchStatement, ConflictReport, ExecuteResult, StatusRow } from "./types.js";
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
@@ -78,7 +78,7 @@ export class DoltLiteInstance {
     const owner = this.state.owner;
     if (owner !== undefined) {
       if (owner.conn === undefined || owner.conn.isClosed) {
-        throw new LibraryError("INVALID_ARGUMENT", `The instance "${this.id}" has no open connection (it was detached or its workspace was destroyed).`, this.id);
+        throw new LibraryError("INVALID_ARGUMENT", `The instance "${this.id}" has no open connection (it was detached, or its workspace was closed or destroyed). After close or detachInstance({ keep: true }), attach the file again with resume: true.`, this.id);
       }
       return owner.conn;
     }
@@ -104,6 +104,11 @@ export class DoltLiteInstance {
   /** One call is one atomic unit (D13). Guarded when workspace-owned. */
   execute(sql: string, params?: unknown[]): Promise<ExecuteResult> {
     return runExecute(this, sql, params);
+  }
+
+  /** Several statements with their own parameters as one atomic unit (one transaction). Guarded when workspace-owned. */
+  executeBatch(statements: readonly BatchStatement[]): Promise<ExecuteResult> {
+    return runExecuteBatch(this, statements);
   }
 
   branch(name: string, startPoint?: string): Promise<void> {

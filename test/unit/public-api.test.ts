@@ -15,10 +15,10 @@ const EXPECTED_EXPORTS = [
 
 /** Public methods per class (spec section 5). */
 const WORKSPACE_METHODS = [
-  "attachInstance", "detachInstance", "getInstance", "queryInstance", "executeInstance", "describe", "listInstances", "status",
-  "diff", "log", "saveWork", "previewMerge", "mergeBack", "previewSync", "syncFromSource", "destroy", "agentView"
+  "attachInstance", "detachInstance", "getInstance", "queryInstance", "executeInstance", "executeBatch", "describe", "listInstances", "status",
+  "diff", "log", "saveWork", "previewMerge", "mergeBack", "previewSync", "syncFromSource", "destroy", "close", "agentView"
 ];
-const INSTANCE_METHODS = ["query", "execute", "branch", "checkout", "currentBranch", "add", "commit", "merge", "status", "close"];
+const INSTANCE_METHODS = ["query", "execute", "executeBatch", "branch", "checkout", "currentBranch", "add", "commit", "merge", "status", "close"];
 
 describe("the public surface (spec section 5)", () => {
   it("exports exactly the expected runtime names, and nothing internal", () => {

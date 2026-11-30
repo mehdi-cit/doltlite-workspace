@@ -23,4 +23,10 @@ export interface IDatabaseConnection {
 export interface IDatabaseDriverAdapter {
   /** A plain file path, or "<file>@<branch>" built by the library. readOnly is used by the hints module (D24). */
   open(target: string, options?: { readOnly?: boolean }): IDatabaseConnection;
+  /**
+   * Optional. Called with the plain, existing file path before the library opens "<file>@<branch>". Throw LibraryError
+   * NOT_A_DOLTLITE_DATABASE when the file is not a database of this driver: the DoltLite driver would otherwise read the whole
+   * "<file>@<branch>" string as a new file name and silently create a stray database next to the file (ISSUE A-5).
+   */
+  assertDatabaseFile?(filePath: string, busyTimeoutMs: number): void;
 }

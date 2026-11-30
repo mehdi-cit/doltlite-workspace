@@ -32,6 +32,7 @@ export type {
   MergePreview,
   InstanceOutcome,
   ExecuteResult,
+  BatchStatement,
   WorkspaceDescription,
   InstanceInfo,
   StatusRow,

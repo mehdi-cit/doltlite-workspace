@@ -14,14 +14,14 @@ sandbox only. Nothing reaches the real data until the code that started you call
 and mergeBack is all or nothing across every instance.
 - The sandbox is yours. The source is the real branch that the sandbox was copied from.
 - The developer's code creates the databases (createDatabase), attaches them and ends the
-  workspace (attachInstance, detachInstance, destroy). You do not call these. getInstance(id)
+  workspace (attachInstance, detachInstance, destroy, close). You do not call these. getInstance(id)
   returns the object of one instance.
 - You only touch the tables you need. Tables you never write pass through every operation
   unchanged.
 
 ## If you were given an agent view
 The developer may give you the object returned by agentView() instead of the workspace.
-It has queryInstance, executeInstance, describe, listInstances, status, diff, log,
+It has queryInstance, executeInstance, executeBatch, describe, listInstances, status, diff, log,
 saveWork, previewMerge, previewSync and syncFromSource. It has no mergeBack: when your work
 is saved and previewMerge reports clean: true, tell the developer it is ready to merge. It
 cannot decide conflicts either: its syncFromSource refuses force and resolutions. When a sync
@@ -49,10 +49,13 @@ or a preview reports conflicts, tell the developer which tables and rows conflic
   statement may use params. Several statements in one string run together or not at all, and
   take no params. The result has changes, lastInsertRowid and, for a single statement that
   returns rows, rows.
+- executeBatch(id, [{ sql, params }, ...]) runs several statements, each with its own params,
+  together or not at all (one transaction). Each entry holds exactly one statement.
 - getInstance(id).query(sql, params) and getInstance(id).execute(sql, params) do the same as
   the two calls above, under the same rules.
 - Do not write BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE. There are no transactions that
-  span calls. Put the statements that must succeed together into one executeInstance call.
+  span calls. Put the statements that must succeed together into one executeInstance call, or
+  into one executeBatch call when they need params.
 - Writes change your sandbox's working copy. They become history only when saveWork commits
   them.
 - On an instance from getInstance(id), checkout and merge are refused. Do not use branch,
