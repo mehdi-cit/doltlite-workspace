@@ -4,7 +4,7 @@ import { LibraryError, WorkspaceOperationError, annotateError } from "./errors.j
 import { DEFAULT_BUSY_TIMEOUT_MS, type DoltLiteInstance } from "./instance.js";
 import { getRegistry } from "./internal/registry.js";
 import { resolveSandboxName } from "./internal/naming.js";
-import { canonicalizePath } from "./internal/paths.js";
+import { canonicalizePath, fileLabel } from "./internal/paths.js";
 import { assertBusyTimeout } from "./internal/sql.js";
 import { attachInstance } from "./ops/attach.js";
 import { diff, log } from "./ops/diff.js";
@@ -67,7 +67,7 @@ export class Workspace {
     // never take both write locks (ISSUE A-1)
     const other = [...this.instances.values()].find((i) => i.filePath === canonical)?.id ?? [...this.attaching].find(([, p]) => p === canonical)?.[0];
     if (other !== undefined) {
-      throw new LibraryError("INVALID_ARGUMENT", `The file ${canonical} is already attached to this workspace as "${other}". Attach each file once.`, id);
+      throw new LibraryError("INVALID_ARGUMENT", `The file ${fileLabel(canonical)} is already attached to this workspace as "${other}". Attach each file once.`, id, { path: canonical });
     }
     this.attaching.set(id, canonical);
     const pending = this.#attachFile(id, filePath, options);

@@ -22,17 +22,25 @@ export const LIBRARY_ERROR_CODES = [
 
 export type LibraryErrorCode = (typeof LIBRARY_ERROR_CODES)[number];
 
-/** A plain typed error with a `code`. Not presented as a DoltLite error and never retryable by itself. */
+/**
+ * A plain typed error with a `code`. Not presented as a DoltLite error and never retryable by itself.
+ * Messages never contain an absolute path (ISSUE E-3: apps show messages to end users); they name a file by its base name
+ * only. The full path, when there is one, is in `path`, which is also left out of `toJSON()` so that structured logs do
+ * not carry it by accident. Read `error.path` deliberately when you need it (for an operator, not for an end user).
+ */
 export class LibraryError extends Error {
   readonly code: LibraryErrorCode;
   readonly retryable = false;
   instanceId?: string;
+  /** The absolute path of the file or folder the error is about, when there is one. Never part of `message` or `toJSON()`. */
+  path?: string;
 
-  constructor(code: LibraryErrorCode, message: string, instanceId?: string) {
+  constructor(code: LibraryErrorCode, message: string, instanceId?: string, details: { path?: string } = {}) {
     super(message);
     this.name = "LibraryError";
     this.code = code;
     if (instanceId !== undefined) this.instanceId = instanceId;
+    if (details.path !== undefined) this.path = details.path;
   }
 
   /** JSON form for structured logs: Error's own message is not enumerable, so JSON.stringify would drop it (ISSUE E-2). */

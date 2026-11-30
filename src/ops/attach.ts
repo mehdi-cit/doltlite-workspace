@@ -3,7 +3,8 @@ import type { IDatabaseDriverAdapter } from "../adapter/types.js";
 import { LibraryError, WorkspaceOperationError, annotateError, failedOutcome } from "../errors.js";
 import type { Clock } from "../internal/busy.js";
 import { Conn } from "../internal/connection.js";
-import { canonicalizePath } from "../internal/paths.js";
+import path from "node:path";
+import { canonicalizePath, fileLabel } from "../internal/paths.js";
 import { mutexFor, notify } from "../internal/registry.js";
 import { createOwnedInstance, type Committer, type DoltLiteInstance } from "../instance.js";
 import type { InstanceAttachOptions } from "../types.js";
@@ -41,7 +42,7 @@ export async function attachInstance(ctx: AttachContext, id: string, filePath: s
       throw e;
     }
     if (e instanceof Error && /file is not a database/i.test(e.message)) { // ISSUE A-3
-      throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${filePath} is not a database file (${e.message}). Nothing was changed.`, id);
+      throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${fileLabel(filePath)} is not a database file (${e.message}). Nothing was changed.`, id, { path: path.resolve(filePath) });
     }
     throw annotateError(e, id);
   }
@@ -49,6 +50,8 @@ export async function attachInstance(ctx: AttachContext, id: string, filePath: s
 
 async function doAttach(ctx: AttachContext, id: string, filePath: string, options: InstanceAttachOptions): Promise<DoltLiteInstance> {
   const canonical = canonicalizePath(filePath);
+  const label = fileLabel(canonical); // messages name the file, never its absolute path (ISSUE E-3)
+  const at = { path: canonical };
   const source = resolveSourceBranch(options, ctx.defaultSourceBranch, id);
   const sandbox = ctx.sandboxBranch;
   if (source === sandbox) throw new LibraryError("INVALID_ARGUMENT", `The source branch and the sandbox branch must differ (both are "${sandbox}").`, id);
@@ -62,21 +65,22 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
     return await admin.enqueue(async () => {
       const engine = await admin.scalar("SELECT doltlite_engine()");
       if (engine !== "prolly") {
-        throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${canonical} is not a DoltLite database (engine "${String(engine)}"). Stock SQLite files have no version control.`, id);
+        throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${label} is not a DoltLite database (engine "${String(engine)}"). Stock SQLite files have no version control.`, id, at);
       }
       const names = new Set((await admin.all("SELECT name FROM dolt_branches")).map((r) => String(r.name)));
-      if (!names.has(source)) throw new LibraryError("SOURCE_BRANCH_MISSING", `The source branch "${source}" does not exist in ${canonical}.`, id);
+      if (!names.has(source)) throw new LibraryError("SOURCE_BRANCH_MISSING", `The source branch "${source}" does not exist in ${label}.`, id, at);
       const exists = names.has(sandbox);
       if (exists && !resume) {
-        throw new LibraryError("SANDBOX_EXISTS", `The sandbox branch "${sandbox}" already exists in ${canonical}. Pass resume: true to continue on it.`, id);
+        throw new LibraryError("SANDBOX_EXISTS", `The sandbox branch "${sandbox}" already exists in ${label}. Pass resume: true to continue on it.`, id, at);
       }
       if (!exists && resume) {
         throw new LibraryError(
           "SANDBOX_MISSING",
-          `resume: true was given for "${id}" (${canonical}) but the sandbox branch "${sandbox}" does not exist there. ` +
+          `resume: true was given for "${id}" (${label}) but the sandbox branch "${sandbox}" does not exist there. ` +
             "It may be missing because of a crash part-way through attach or destroy, or because the sandbox name is wrong. " +
             "Nothing was created. Attach this instance again without resume to create a fresh sandbox.",
-          id
+          id,
+          at
         );
       }
       if (!exists) {
@@ -87,7 +91,7 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
         } catch (e) {
           // another workspace created the same sandbox name between the check above and here (ISSUE L-5)
           if (e instanceof Error && /already exists/i.test(e.message)) {
-            throw new LibraryError("SANDBOX_EXISTS", `The sandbox branch "${sandbox}" already exists in ${canonical}. Pass resume: true to continue on it.`, id);
+            throw new LibraryError("SANDBOX_EXISTS", `The sandbox branch "${sandbox}" already exists in ${label}. Pass resume: true to continue on it.`, id, at);
           }
           throw e;
         } finally {
@@ -103,7 +107,7 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
       if (active !== sandbox) throw new Error(`The connection opened on "${String(active)}" instead of the sandbox branch "${sandbox}".`);
       const rules = await sc.enqueue(() => sc.scalar("SELECT count(*) FROM dolt_nonlocal_tables"));
       if (Number(rules) > 0) {
-        throw new LibraryError("UNSUPPORTED_DATABASE", `${canonical} has rules in dolt_nonlocal_tables, which this library does not support (they redirect writes out of the sandbox).`, id);
+        throw new LibraryError("UNSUPPORTED_DATABASE", `${label} has rules in dolt_nonlocal_tables, which this library does not support (they redirect writes out of the sandbox).`, id, at);
       }
       const instance = createOwnedInstance({
         id, filePath: canonical, adapter: ctx.adapter, busyTimeoutMs: ctx.busyTimeoutMs, committer: ctx.committer, clock: ctx.clock,

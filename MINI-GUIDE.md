@@ -708,7 +708,7 @@ A standalone connection may be open on a file while a workspace has it attached;
 
 ## 17. Errors
 
-Library refusals are `LibraryError` with a `code`. Multi-instance calls (`mergeBack`, `syncFromSource`, `previewMerge`, `saveWork`, `destroy`, `close`) throw `WorkspaceOperationError` (section 8). Single-instance calls rethrow the **native DoltLite error** unchanged (for example `UNIQUE constraint failed: products.sku`), with `instanceId` and `retryable` added: map those you expect to friendly messages and never show raw driver messages or file paths to end users.
+Library refusals are `LibraryError` with a `code`. Multi-instance calls (`mergeBack`, `syncFromSource`, `previewMerge`, `saveWork`, `destroy`, `close`) throw `WorkspaceOperationError` (section 8). Single-instance calls rethrow the **native DoltLite error** unchanged (for example `UNIQUE constraint failed: products.sku`), with `instanceId` and `retryable` added: map those you expect to friendly messages and never show raw driver messages to end users. `LibraryError` messages never contain an absolute path (a file is named by its base name, for example `"products.db"`), so they are safe to show; the full path, when there is one, is in `error.path`, which `toJSON()` leaves out. A standalone `DoltLiteInstance` without an `id` option uses the file's base name as its id.
 
 | `code` | Meaning and what to do |
 |---|---|

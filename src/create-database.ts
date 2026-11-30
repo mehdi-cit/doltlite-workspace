@@ -4,7 +4,7 @@ import path from "node:path";
 import { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 import type { IDatabaseDriverAdapter } from "./adapter/types.js";
 import { LibraryError } from "./errors.js";
-import { rejectUnsupportedPath } from "./internal/paths.js";
+import { fileLabel, rejectUnsupportedPath } from "./internal/paths.js";
 import { mutexFor } from "./internal/registry.js";
 
 export interface CreateDatabaseOptions {
@@ -45,11 +45,11 @@ export async function createDatabase(filePath: string, options: CreateDatabaseOp
   const target = path.resolve(filePath);
   const dir = path.dirname(target);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
-    throw new LibraryError("INVALID_ARGUMENT", `The folder ${dir} does not exist. The library does not create folders.`);
+    throw new LibraryError("INVALID_ARGUMENT", `The folder of ${fileLabel(target)} does not exist. The library does not create folders.`, undefined, { path: dir });
   }
   const exists = () => fs.existsSync(target);
-  const existing = () => new LibraryError("FILE_EXISTS", `${target} already exists. createDatabase never overwrites a file.`);
-  if (exists() && fs.statSync(target).isDirectory()) throw new LibraryError("INVALID_ARGUMENT", `${target} is a folder, not a database file path.`); // ISSUE A-5
+  const existing = () => new LibraryError("FILE_EXISTS", `${fileLabel(target)} already exists. createDatabase never overwrites a file.`, undefined, { path: target });
+  if (exists() && fs.statSync(target).isDirectory()) throw new LibraryError("INVALID_ARGUMENT", `${fileLabel(target)} is a folder, not a database file path.`, undefined, { path: target }); // ISSUE A-5
   if (exists()) throw existing();
 
   // one creator at a time per path inside this process; the link step below also guards against other processes

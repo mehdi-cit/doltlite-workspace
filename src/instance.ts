@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { IDatabaseDriverAdapter } from "./adapter/types.js";
 import { LibraryError } from "./errors.js";
 import type { Clock } from "./internal/busy.js";
@@ -13,7 +14,10 @@ export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 export interface Committer { name: string; email?: string }
 
 export interface DoltLiteInstanceOptions {
-  /** Default: the canonical file path (D34). */
+  /**
+   * Default: the file's base name (for example "products.db"). It labels errors (`instanceId`), so it is never the absolute
+   * path (ISSUE E-3; formerly the canonical path, D34). `filePath` still holds the canonical path.
+   */
   id?: string;
   /** Standalone only; default: the database's default branch. */
   branch?: string;
@@ -55,7 +59,7 @@ export class DoltLiteInstance {
 
   constructor(filePath: string, adapter: IDatabaseDriverAdapter, options: DoltLiteInstanceOptions = {}) {
     this.filePath = canonicalizePath(filePath);
-    this.id = options.id ?? this.filePath;
+    this.id = options.id ?? path.basename(this.filePath);
     if (typeof this.id !== "string" || this.id.length === 0) throw new LibraryError("INVALID_ARGUMENT", "An instance id must be a non-empty string.");
     this.state = {
       adapter,

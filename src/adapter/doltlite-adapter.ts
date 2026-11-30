@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { LibraryError } from "../errors.js";
 import { nativeBusySlice } from "../internal/busy.js";
+import { fileLabel } from "../internal/paths.js";
 import type { IDatabaseConnection, IDatabaseDriverAdapter, IStatement } from "./types.js";
 
 interface RawStatement {
@@ -82,7 +83,7 @@ const isNotADatabase = (e: unknown): boolean => e instanceof Error && /not a dat
  */
 function assertDatabaseFile(filePath: string, busyTimeoutMs: number): void {
   const notDoltLite = (detail: string): LibraryError =>
-    new LibraryError("NOT_A_DOLTLITE_DATABASE", `${filePath} is not a DoltLite database (${detail}). Nothing was created or changed.`);
+    new LibraryError("NOT_A_DOLTLITE_DATABASE", `${fileLabel(filePath)} is not a DoltLite database (${detail}). Nothing was created or changed.`, undefined, { path: filePath });
   const header = readHeader(filePath);
   if (header === undefined || header.startsWith("CTLD")) return;
   if (header.startsWith("SQLite format 3")) throw notDoltLite("it is a stock SQLite file, which has no version control");

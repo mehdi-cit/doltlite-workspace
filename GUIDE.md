@@ -1256,6 +1256,8 @@ Hints are **advisory only** and never block anything: table-level hints can be f
 
 Single-instance calls rethrow the **native DoltLite error unchanged**, with `instanceId` and `retryable` added. DoltLite's messages are never rewritten. Library refusals are `LibraryError` with a `code`. Multi-instance calls throw **`WorkspaceOperationError`**:
 
+**No paths in messages.** A `LibraryError` message never contains an absolute path, so it can be shown to an end user: a file is named by its base name only (`"products.db" is not a DoltLite database ...`). The full path, when the error is about a file or folder, is in **`error.path`**, which `toJSON()` leaves out so that structured logs do not carry it by accident; read it deliberately (for an operator). A standalone `DoltLiteInstance` without an `id` option takes the file's base name as its id (it labels errors as `instanceId`); workspace instances use the id you gave `attachInstance`.
+
 | Field | Meaning |
 |---|---|
 | `operation` | `"attachInstance"`, `"saveWork"`, `"syncFromSource"`, `"previewSync"`, `"mergeBack"`, `"previewMerge"`, `"destroy"` or `"close"`. |

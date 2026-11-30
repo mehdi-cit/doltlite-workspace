@@ -21,10 +21,10 @@ async function thrown<E = Error>(p: Promise<unknown>): Promise<E> {
 }
 
 describe("standalone DoltLiteInstance (D34)", () => {
-  it("defaults the id to the canonical path, accepts an id, and has no execution guard", async () => {
+  it("defaults the id to the file's base name (never the absolute path, ISSUE E-3), accepts an id, and has no execution guard", async () => {
     const { file } = fixture({ noBranch: true });
     const inst = standalone(file, { branch: "main" });
-    expect(inst.id).toBe(fs.realpathSync.native(file));
+    expect(inst.id).toBe(fs.realpathSync.native(file).split(/[\\/]/).pop());
     expect(inst.filePath).toBe(fs.realpathSync.native(file));
     expect(standalone(file, { id: "mine" }).id).toBe("mine");
     expect(inst.isWorkspaceOwned).toBe(false);

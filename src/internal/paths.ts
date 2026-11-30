@@ -29,12 +29,20 @@ export function canonicalizePath(input: string): string {
   try {
     stat = fs.statSync(absolute);
   } catch {
-    throw new LibraryError("FILE_NOT_FOUND", `The database file does not exist: ${absolute}. The library only creates a database when you call createDatabase.`);
+    throw new LibraryError("FILE_NOT_FOUND", `The database file ${fileLabel(absolute)} does not exist. The library only creates a database when you call createDatabase.`, undefined, { path: absolute });
   }
-  if (!stat.isFile()) throw new LibraryError("INVALID_ARGUMENT", `Not a file: ${absolute}`);
+  if (!stat.isFile()) throw new LibraryError("INVALID_ARGUMENT", `${fileLabel(absolute)} is not a file.`, undefined, { path: absolute });
   // the driver would silently turn an empty file into a new database (ISSUE A-2): an empty file is never a DoltLite database
-  if (stat.size === 0) throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${absolute} is empty, so it is not a DoltLite database. Create databases with createDatabase.`);
+  if (stat.size === 0) throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${fileLabel(absolute)} is empty, so it is not a DoltLite database. Create databases with createDatabase.`, undefined, { path: absolute });
   return fs.realpathSync.native(absolute);
+}
+
+/**
+ * How a message names a file: its base name in quotes, never the absolute path (ISSUE E-3). Errors carry the full path in
+ * `LibraryError.path` instead.
+ */
+export function fileLabel(filePath: string): string {
+  return `"${path.basename(filePath)}"`;
 }
 
 /**
