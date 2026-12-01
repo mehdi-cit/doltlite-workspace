@@ -7,6 +7,8 @@ import { fixture } from "../support/kit.js";
 import { openDb } from "../support/driver.js";
 import * as inspect from "../support/inspect.js";
 import { Workspace } from "../../src/workspace.js";
+import { DoltLiteInstance } from "../../src/instance.js";
+import { doltliteAdapter } from "../../src/adapter/doltlite-adapter.js";
 import { LibraryError, WorkspaceOperationError } from "../../src/errors.js";
 import { TEST_HOOK } from "../../src/internal/test-hooks.js";
 import { compactDatabase, deleteSandboxes, listSandboxes } from "../../src/maintenance.js";
@@ -203,11 +205,21 @@ describe("listSandboxes / deleteSandboxes / compactDatabase", () => {
   });
 
   it("compactDatabase fails, changing nothing, while another connection has the file open", async () => {
+    // ISSUE M-3: the refusal used to come from Windows' file locking only; on Linux and macOS dolt_gc ran under the feet of
+    // the open connection. The library now refuses on every platform while this process has a connection open on the file.
     const f = file("busy.db");
     const ws = newWs();
     await ws.attachInstance("m", f);
-    await expect(compactDatabase(f)).rejects.toThrow();
+    await expect(compactDatabase(f)).rejects.toMatchObject({ code: "FILE_IN_USE" });
     await ws.executeInstance("m", "INSERT INTO t VALUES (70, 'still fine')");
     expect(await ws.queryInstance("m", "SELECT v FROM t WHERE id = 70")).toEqual([{ v: "still fine" }]);
+    // a standalone connection counts too, and closing every connection lets it run
+    await ws.saveWork("w");
+    await ws.close();
+    const standalone = new DoltLiteInstance(f, doltliteAdapter, { branch: "main" });
+    await standalone.query("SELECT 1");
+    await expect(compactDatabase(f)).rejects.toMatchObject({ code: "FILE_IN_USE" });
+    await standalone.close();
+    expect(await compactDatabase(f)).toMatch(/chunks/);
   });
 });

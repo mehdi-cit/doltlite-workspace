@@ -4,6 +4,7 @@ import { nativeBusySlice, realClock, withBusyRetry, type Clock } from "./busy.js
 import { VERIFIED_DRIVER_VERSION, decideBytecode, decideLexical, evaluateGuardSelfTest, lexStatementStart, parameterCountFrom, type ExplainRow } from "./guard.js";
 import { normalizeRow } from "./json.js";
 import { openTarget } from "./paths.js";
+import { trackConnection } from "./registry.js";
 import { JobQueue } from "./queue.js";
 import { assertNonNegativeInt } from "./sql.js";
 
@@ -89,6 +90,7 @@ export class Conn {
       try { raw.close(); } catch { /* keep the original error */ }
       throw e;
     }
+    trackConnection(o.filePath, 1); // counted until close() (ISSUE M-3: compactDatabase refuses while a connection is open)
     return conn;
   }
 
@@ -265,6 +267,7 @@ export class Conn {
     if (this.closed) return;
     this.closed = true;
     this.cache.clear();
+    trackConnection(this.filePath, -1);
     this.raw.close();
   }
 }

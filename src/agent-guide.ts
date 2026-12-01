@@ -138,6 +138,7 @@ The codes:
   message.
 - FILE_NOT_FOUND: the database file does not exist. Attaching never creates one; the developer's code uses createDatabase.
 - FILE_EXISTS: createDatabase refuses to overwrite a file that already exists.
+- FILE_IN_USE: compactDatabase refuses while a connection in this process has the file open.
 - UNSUPPORTED_DATABASE: in-memory databases and databases with dolt_nonlocal_tables rules
   are not supported.
 - UNSUPPORTED_DRIVER: the installed driver cannot support the guard.

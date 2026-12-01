@@ -65,9 +65,9 @@ describe("the public surface (spec section 5)", () => {
     expect(pkg.peerDependencies["@dolthub/doltlite"].startsWith(`>=${VERIFIED_DRIVER_VERSION}`)).toBe(true);
   });
 
-  it("the error codes are the fifteen of spec section 7 plus FILE_EXISTS (DEVIATIONS 33)", () => {
+  it("the error codes are the fifteen of spec section 7 plus FILE_EXISTS (DEVIATIONS 33) and FILE_IN_USE (ISSUE M-3)", () => {
     expect([...LIBRARY_ERROR_CODES].sort()).toEqual([
-      "FILE_EXISTS", "FILE_NOT_FOUND", "INVALID_ARGUMENT", "INVALID_SANDBOX_NAME", "NOT_ALLOWED_IN_WORKSPACE", "NOT_A_DOLTLITE_DATABASE", "NO_SOURCE_BRANCH",
+      "FILE_EXISTS", "FILE_IN_USE", "FILE_NOT_FOUND", "INVALID_ARGUMENT", "INVALID_SANDBOX_NAME", "NOT_ALLOWED_IN_WORKSPACE", "NOT_A_DOLTLITE_DATABASE", "NO_SOURCE_BRANCH",
       "SANDBOX_EXISTS", "SANDBOX_MISSING", "SOURCE_BRANCH_MISSING", "SOURCE_DIRTY", "TRANSACTION_CONTROL_NOT_ALLOWED", "UNMERGED_WORK",
       "UNSAVED_WORK", "UNSUPPORTED_DATABASE", "UNSUPPORTED_DRIVER"
     ].sort());

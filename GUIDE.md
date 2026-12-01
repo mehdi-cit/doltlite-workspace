@@ -475,7 +475,7 @@ for (const file of Object.values(files)) {
 
 - `listSandboxes` cannot tell whether another process still uses a sandbox. Decide with your own records; deleting a live sandbox makes that workspace's next write fail. Note that `latestCommitDate` of a sandbox that never saved anything is the date of the source commit it was copied from, not the sandbox's age.
 - `deleteSandboxes` only accepts names that start with the prefix, so your own branches are never touched.
-- `compactDatabase` **fails while any other connection has the file open** (in this or another process): run it when nothing else is attached. It changes nothing when it fails.
+- `compactDatabase` **needs the file to itself**: run it when nothing else is attached. It refuses with `FILE_IN_USE` (changing nothing) while **this process** has any connection open on the file (a workspace, a standalone instance), on every platform. Connections of **other processes** cannot be seen: on Windows `dolt_gc` then fails on its own (the file is locked), but on Linux and macOS it would run under their feet, so make sure no other process has the file open (a maintenance window, or at startup before any process attaches).
 - **One sandbox across several files: `findSandbox(name, { id: path, ... })`.** It answers, per file, whether that sandbox exists there and with what work (`{ id, sandbox?: SandboxInfo, error?: { code, message } }`), in the order given; a file that cannot be read (damaged, missing) is reported in its own `error` instead of stopping the others. Use it to adopt a leftover sandbox (attach those files with its name and `resume: true`) or to check where a recorded session still has work:
 
   ```ts
@@ -1163,7 +1163,7 @@ await ws.mergeBack();                                   // finishes: products "s
 - A file created by hand (driver or CLI) needs one commit before use: `SELECT dolt_commit('-A', '--allow-empty', '-m', 'first commit')`.
 - **Existing SQLite files** are refused (`NOT_A_DOLTLITE_DATABASE`). Create a DoltLite database and copy the tables with the `doltlite` CLI (`ATTACH` the old file, then `INSERT INTO … SELECT`); the CLI ships inside the driver package (`binPath()` from `@dolthub/doltlite`).
 - **Backups:** copy the single file while no process has it open, or use the CLI's `.backup`. A copy contains whatever sandboxes exist at that moment.
-- **Space:** deleting a sandbox does not shrink the file. `compactDatabase(path)` runs `dolt_gc` and needs the file to itself (it fails, changing nothing, while any other connection is open). Run it after `deleteSandboxes`, at startup or in a maintenance window (7.8).
+- **Space:** deleting a sandbox does not shrink the file. `compactDatabase(path)` runs `dolt_gc` and needs the file to itself (`FILE_IN_USE`, changing nothing, while a connection of this process is open; other processes are not detected on Linux and macOS, see 7.8). Run it after `deleteSandboxes`, at startup or in a maintenance window (7.8).
 - **Leftover sandboxes:** `listSandboxes` / `deleteSandboxes` (7.8).
 - **Deleting a database:** delete the file yourself when nothing has it open. `destroy`, `detachInstance` and `deleteSandboxes` delete only sandbox branches, never files or source branches.
 
@@ -1261,6 +1261,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `NOT_ALLOWED_IN_WORKSPACE` | The guard refused a function, table, `ATTACH`/`DETACH`/`VACUUM`, a TEMP object or a pragma outside the allowlist (named in the message); or a row resolution would fire a trigger the merge brings in (`allowNewTriggers`); or the agent view was asked to decide conflicts. |
 | `FILE_NOT_FOUND` | The file does not exist (attach never creates; use `createDatabase`). |
 | `FILE_EXISTS` | `createDatabase` refuses to overwrite. Treat as "already there". |
+| `FILE_IN_USE` | `compactDatabase` refuses because a connection in this process has the file open (an attached or closed-but-not-yet workspace, a standalone instance). Close or destroy them, then run it again. Nothing was changed. |
 | `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, a file that is not a database at all, an in-memory or temp database, or one using `dolt_nonlocal_tables`. Raised by every call that opens a database file (`attachInstance`, `listSandboxes`, `deleteSandboxes`, `compactDatabase`, a standalone `DoltLiteInstance` with or without a branch), before the driver touches it; nothing is created next to the file. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot be guarded. Install the verified version or update the library. |
 | `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder, a branch name without the sandbox prefix for `deleteSandboxes`…). |

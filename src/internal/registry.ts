@@ -25,6 +25,25 @@ export interface Registry {
   mutexes: Map<string, Mutex>;
   /** In-process notification registry for the hints module, keyed by canonical file path. */
   listeners: Map<string, Set<HintListener>>;
+  /**
+   * Open connections per canonical file path in this process (ISSUE M-3). Optional so that a registry created by an older
+   * copy of the library stays compatible; created on first use.
+   */
+  openConnections?: Map<string, number>;
+}
+
+/** Count a connection opened (+1) or closed (-1) on a file, in this process. */
+export function trackConnection(canonicalPath: string, delta: 1 | -1): void {
+  const reg = getRegistry();
+  const counts = (reg.openConnections ??= new Map());
+  const next = (counts.get(canonicalPath) ?? 0) + delta;
+  if (next <= 0) counts.delete(canonicalPath);
+  else counts.set(canonicalPath, next);
+}
+
+/** How many connections this process has open on a file (any branch, workspace-owned or standalone). */
+export function openConnectionCount(canonicalPath: string): number {
+  return getRegistry().openConnections?.get(canonicalPath) ?? 0;
 }
 
 /** The process-wide registry on globalThis, shared by duplicate installs. An incompatible version throws at first use (D34). */

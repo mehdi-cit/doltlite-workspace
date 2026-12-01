@@ -5,7 +5,8 @@ import type { IDatabaseDriverAdapter } from "./adapter/types.js";
 import { LibraryError } from "./errors.js";
 import { DoltLiteInstance } from "./instance.js";
 import { DEFAULT_SANDBOX_PREFIX } from "./internal/naming.js";
-import { canonicalizePath, rejectUnsupportedPath } from "./internal/paths.js";
+import { canonicalizePath, fileLabel, rejectUnsupportedPath } from "./internal/paths.js";
+import { openConnectionCount } from "./internal/registry.js";
 
 export interface SandboxListOptions {
   /** The branch sandboxes are compared with. Default: "main". */
@@ -159,6 +160,19 @@ export async function deleteSandboxes(filePath: string, names: readonly string[]
  * for it, but the library cannot see other processes. Returns DoltLite's report.
  */
 export async function compactDatabase(filePath: string, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<string> {
+  // ISSUE M-3: on Windows dolt_gc fails while another connection has the file open, but on Linux and macOS it runs, under the
+  // feet of that connection. Refuse portably while this process has any connection open on the file. Other processes cannot
+  // be seen: keep running it only when nothing else has the file open (a maintenance window, or at startup).
+  const canonical = canonicalizePath(filePath);
+  const open = openConnectionCount(canonical);
+  if (open > 0) {
+    throw new LibraryError(
+      "FILE_IN_USE",
+      `${fileLabel(canonical)} has ${open} open connection(s) in this process (an attached workspace, a standalone instance). compactDatabase needs the file to itself: close or destroy them first. Nothing was changed.`,
+      undefined,
+      { path: canonical }
+    );
+  }
   // execute takes this process's write lock on the file, so writers in this process wait for the gc
   return withSource(filePath, undefined, adapter, async (inst) => {
     const result = await inst.execute("SELECT dolt_gc() AS report");
