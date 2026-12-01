@@ -268,6 +268,18 @@ describe("merge and resolution", () => {
   });
 });
 
+/**
+ * Does the file system treat `file` and its upper-cased spelling as the same file? True on Windows and on macOS's default
+ * (case-insensitive) volumes, false on Linux: there the other spelling is a different, usually missing, file.
+ */
+function caseInsensitive(file: string): boolean {
+  const other = file.toUpperCase();
+  if (other === file || !fs.existsSync(other)) return false;
+  const a = fs.statSync(file);
+  const b = fs.statSync(other);
+  return a.ino === b.ino && a.dev === b.dev;
+}
+
 describe("attach, paths and maintenance", () => {
   it("FIXED A-1: the same file cannot be attached twice in one workspace, with or without resume", async () => {
     const { file } = fixture({ noBranch: true });
@@ -275,7 +287,10 @@ describe("attach, paths and maintenance", () => {
     await ws.attachInstance("a", file);
     expect((await thrown(ws.attachInstance("b", file))).code).toBe("INVALID_ARGUMENT");
     expect((await thrown(ws.attachInstance("b", file, { resume: true }))).code).toBe("INVALID_ARGUMENT");
-    expect((await thrown(ws.attachInstance("b", file.toUpperCase(), { resume: true }))).code).toBe("INVALID_ARGUMENT"); // same file, other spelling
+    // another spelling: the same file on a case-insensitive file system (refused as a duplicate), a different (missing) file
+    // on a case-sensitive one such as Linux (refused as not found, never mistaken for the attached file)
+    const other = await thrown(ws.attachInstance("b", file.toUpperCase(), { resume: true }));
+    expect(other.code).toBe(caseInsensitive(file) ? "INVALID_ARGUMENT" : "FILE_NOT_FOUND");
   });
 
   it("FIXED A-2: an empty (0-byte) file is refused and left empty", async () => {
@@ -326,7 +341,8 @@ describe("attach, paths and maintenance", () => {
   it("held: a differently cased path to the same file shares the mutex key; the default branch cannot be deleted by maintenance", async () => {
     const { canonicalizePath } = await import("../../src/internal/paths.js");
     const { file } = fixture({ noBranch: true });
-    expect(canonicalizePath(file.toUpperCase())).toBe(canonicalizePath(file));
+    if (caseInsensitive(file)) expect(canonicalizePath(file.toUpperCase())).toBe(canonicalizePath(file)); // one file, one mutex key
+    else expect(() => canonicalizePath(file.toUpperCase())).toThrow(expect.objectContaining({ code: "FILE_NOT_FOUND" })); // another file
     const db = openDb(file, "main"); db.prepare("SELECT dolt_branch('dev')").get(); db.close();
     const r = await deleteSandboxes(file, ["main"], { prefix: "ma", sourceBranch: "dev", force: true });
     expect(r[0]?.status).toBe("failed");
