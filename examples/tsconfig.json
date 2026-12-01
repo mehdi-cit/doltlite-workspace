@@ -5,7 +5,8 @@
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": false,
     "types": ["node"],
-    "erasableSyntaxOnly": true
+    "erasableSyntaxOnly": true,
+    "paths": {}
   },
   "include": ["ts", "realistic", "sophisticated"]
 }

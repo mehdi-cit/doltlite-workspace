@@ -14,7 +14,15 @@
     "allowImportingTsExtensions": true,
     "declaration": true,
     "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    // the tests import the example programs, which import the package by name as a consumer would: resolve those names to the
+    // sources (as vitest.config.ts does), so a clean checkout typechecks without a built dist/. examples/tsconfig.json resets
+    // this, so `npm run typecheck:examples` still checks the examples against the built package.
+    "paths": {
+      "doltlite-workspace": ["./src/index.ts"],
+      "doltlite-workspace/mapper": ["./src/mapper/index.ts"],
+      "doltlite-workspace/hints": ["./src/hints/index.ts"]
+    }
   },
   "include": ["src", "test", "vitest.config.ts"]
 }
