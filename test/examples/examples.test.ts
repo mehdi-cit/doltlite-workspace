@@ -6,6 +6,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect, beforeAll } from "../support/t.js";
+import { vi } from "vitest";
+
+// Spawns real processes; see sophisticated.test.ts for the timeout rationale.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 

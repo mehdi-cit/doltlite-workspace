@@ -58,7 +58,8 @@ export interface ConflictReport {
   sourceDirty: boolean;
   dataConflicts: { table: string; count: number; rows?: unknown[] }[];
   schemaConflicts: { table: string; description: string }[];
-  constraintViolations: { table: string; count: number }[];
+  /** With `includeRows`, `rows` holds up to `rowLimit` violating rows of the merged data (DoltLite's dolt_constraint_violations_<table>). */
+  constraintViolations: { table: string; count: number; rows?: unknown[] }[];
 }
 export interface MergePreview { clean: boolean; instances: ConflictReport[] }
 export interface InstanceOutcome {

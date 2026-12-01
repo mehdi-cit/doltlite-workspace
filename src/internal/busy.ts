@@ -10,9 +10,16 @@ export const realClock: Clock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 };
 
-/** The native busy slice: short, so a synchronous wait never freezes the event loop for long (D33). */
+/**
+ * The native busy slice: short, so a synchronous wait never freezes the event loop for long (D33).
+ * 50 ms, not 100: measured with @dolthub/doltlite 0.51.15, one BEGIN IMMEDIATE against a lock held by another process waits
+ * about TWICE the native busy timeout in a single synchronous call (about 190 ms for a 100 ms slice), so the event loop froze
+ * for about 200 ms per attempt and over 400 ms under CPU load (ISSUE C-8). With 50 ms one attempt blocks about 100 ms; the
+ * asynchronous retry loop (withBusyRetry) still waits the full busyTimeoutMs in total.
+ */
+export const NATIVE_BUSY_SLICE_MS = 50;
 export function nativeBusySlice(busyTimeoutMs: number): number {
-  return Math.min(busyTimeoutMs, 100);
+  return Math.min(busyTimeoutMs, NATIVE_BUSY_SLICE_MS);
 }
 
 export interface BusyOptions {

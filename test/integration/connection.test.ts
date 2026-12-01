@@ -81,7 +81,7 @@ describe("Conn with the real driver: execution guard", () => {
       const probe = conn.rawStatement("PRAGMA query_only").get() as Record<string, number>;
       expect(Object.values(probe)[0]).toBe(0);
       const bt = conn.rawStatement("PRAGMA busy_timeout").get() as Record<string, number>;
-      expect(Object.values(bt)[0]).toBe(100);
+      expect(Object.values(bt)[0]).toBe(50);
       expect(inspect.branches(file).map((b) => b.name)).toEqual(["main", "ws-a"]);
     } finally { conn.close(); }
   });
@@ -134,7 +134,7 @@ describe("Conn with the real driver: execution guard", () => {
       conn.rawStatement("PRAGMA busy_timeout=1").run();
       conn.restoreSettings(false);
       const v = (name: string) => Object.values(conn.rawStatement(`PRAGMA ${name}`).get() as Record<string, number>)[0];
-      expect([v("writable_schema"), v("query_only"), v("busy_timeout")]).toEqual([0, 0, 100]);
+      expect([v("writable_schema"), v("query_only"), v("busy_timeout")]).toEqual([0, 0, 50]);
       conn.restoreSettings(true);
       expect(v("query_only")).toBe(1);
     } finally { conn.close(); }
@@ -170,7 +170,7 @@ describe("Conn with the real driver: committer, busy handling", () => {
     const { file } = fixture();
     const peer = openDb(file, "main");
     peer.exec("BEGIN IMMEDIATE");
-    // A blocking implementation would stall the loop for the whole busyTimeoutMs; the native wait is a 100 ms slice (D33).
+    // A blocking implementation would stall the loop for the whole busyTimeoutMs; the native wait is a 50 ms slice (D33, C-8).
     // The thresholds leave a wide margin so CPU contention from parallel test processes cannot make this flaky.
     const timeoutMs = 1500;
     const conn = open(file, "ws-a", { busyTimeoutMs: timeoutMs });

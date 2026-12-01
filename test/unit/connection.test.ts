@@ -23,7 +23,7 @@ describe("Conn open", () => {
     const d = new FakeDriver();
     const c = open(d, { committer: { name: "Agent One", email: "a@example.invalid" } });
     expect(d.opened[0]?.target).toBe("/data/a@b.db@ws-feature/x@y");
-    expect(d.calls.find((x) => x.sql.startsWith("PRAGMA busy_timeout"))?.sql).toBe("PRAGMA busy_timeout = 100");
+    expect(d.calls.find((x) => x.sql.startsWith("PRAGMA busy_timeout"))?.sql).toBe("PRAGMA busy_timeout = 50");
     expect(d.calls.filter((x) => x.sql.includes("dolt_config")).map((x) => [x.sql, x.params])).toEqual([
       ["SELECT dolt_config('user.name', ?)", ["Agent One"]],
       ["SELECT dolt_config('user.email', ?)", ["a@example.invalid"]]
@@ -231,11 +231,11 @@ describe("Conn internal helpers", () => {
     await c.beginImmediate();
     await c.commit();
     const sqls = d.sqls.slice(d.sqls.indexOf("BEGIN IMMEDIATE"));
-    expect(sqls).toEqual(["BEGIN IMMEDIATE", "PRAGMA busy_timeout = 5000", "COMMIT", "PRAGMA busy_timeout = 100"]);
+    expect(sqls).toEqual(["BEGIN IMMEDIATE", "PRAGMA busy_timeout = 5000", "COMMIT", "PRAGMA busy_timeout = 50"]);
     const d2 = new FakeDriver((sql) => { if (sql === "COMMIT") throw dbError(5, "database is locked"); return undefined; });
     const c2 = open(d2);
     await expect(c2.commit()).rejects.toThrow();
-    expect(d2.sqls.at(-1)).toBe("PRAGMA busy_timeout = 100");
+    expect(d2.sqls.at(-1)).toBe("PRAGMA busy_timeout = 50");
   });
 
   it("rollback does nothing when no transaction is open", () => {
@@ -250,7 +250,7 @@ describe("Conn internal helpers", () => {
     const c = open(d);
     const start = d.sqls.length;
     c.restoreSettings(true);
-    expect(d.sqls.slice(start)).toEqual(["PRAGMA query_only = 1", "PRAGMA busy_timeout = 100", "PRAGMA trusted_schema = 0", "PRAGMA writable_schema = 0", "PRAGMA foreign_keys = 0", "PRAGMA defer_foreign_keys = 0", "SELECT type, name FROM sqlite_temp_master WHERE type IN ('trigger', 'view', 'table')"]);
+    expect(d.sqls.slice(start)).toEqual(["PRAGMA query_only = 1", "PRAGMA busy_timeout = 50", "PRAGMA trusted_schema = 0", "PRAGMA writable_schema = 0", "PRAGMA foreign_keys = 0", "PRAGMA defer_foreign_keys = 0", "SELECT type, name FROM sqlite_temp_master WHERE type IN ('trigger', 'view', 'table')"]);
     const u = open(new FakeDriver(), { guarded: false });
     const d2 = new FakeDriver();
     const c2 = open(d2, { guarded: false });

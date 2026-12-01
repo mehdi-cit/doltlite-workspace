@@ -8,7 +8,7 @@ import { createStockSqliteDb } from "../support/fixtures-stock.js";
 import { DoltLiteInstance } from "../../src/instance.js";
 import { doltliteAdapter } from "../../src/adapter/doltlite-adapter.js";
 import { LibraryError } from "../../src/errors.js";
-import { deleteSandboxes, listSandboxes } from "../../src/maintenance.js";
+import { compactDatabase, deleteSandboxes, listSandboxes } from "../../src/maintenance.js";
 import { Workspace } from "../../src/workspace.js";
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
@@ -36,6 +36,12 @@ describe("files that are not DoltLite databases", () => {
       const standalone = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
       expect(await codeOf(standalone.query("SELECT 1"))).toBe("NOT_A_DOLTLITE_DATABASE");
       await standalone.close();
+      // connections WITHOUT a branch give the same classification (they never create a file, but used to surface the raw
+      // driver error, or for a stock SQLite file, no error at all)
+      const bare = new DoltLiteInstance(file, doltliteAdapter);
+      expect(await codeOf(bare.query("SELECT 1"))).toBe("NOT_A_DOLTLITE_DATABASE");
+      await bare.close();
+      expect(await codeOf(compactDatabase(file))).toBe("NOT_A_DOLTLITE_DATABASE");
       const ws = new Workspace({ defaultSourceBranch: "main" });
       expect(await codeOf(ws.attachInstance("p", file))).toBe("NOT_A_DOLTLITE_DATABASE");
 

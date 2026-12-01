@@ -131,19 +131,26 @@ describe("C2/C5 several workspaces in one process", () => {
 describe("C3/C4/C7 across processes", () => {
   it("C4: a peer holds the write lock on main longer than busyTimeoutMs: mergeBack fails retryably, changes nothing, event loop stays responsive", async () => {
     const file = db();
-    const w = ws({ busyTimeoutMs: 600 });
+    // ISSUE C-8: one native BEGIN IMMEDIATE waits about twice the native busy slice, and CPU contention from parallel test
+    // workers stretches that further. The point is "never frozen for the whole timeout": a blocking implementation would
+    // freeze for all of busyTimeoutMs, so the limit is 0.6 x busyTimeoutMs (as in T12), not a fixed number of milliseconds.
+    const busyTimeoutMs = 1500;
+    const w = ws({ busyTimeoutMs });
     await w.attachInstance("a", file);
     await w.executeInstance("a", "INSERT INTO t VALUES (10,'x')");
     await w.saveWork("w");
     const p = peer();
     await p.send("open", { file, branch: "main" });
     await p.send("beginImmediate");
+    const t0 = Date.now();
     const { result, freezeMs } = await maxFreeze(() => w.mergeBack());
+    const waited = Date.now() - t0;
     await p.send("rollback");
     console.log("C4 mergeBack under a held lock:", result.ok ? "ok" : `${result.error.code ?? "raw"} retryable=${String(result.error.retryable ?? result.error.outcomes?.[0]?.error?.retryable)}: ${result.error.message.slice(0, 160)}`, "| max freeze", freezeMs, "ms");
     expect(result.ok).toBe(false);
     expect(ids(file)).toEqual([1]);
-    expect(freezeMs).toBeLessThan(400);
+    expect(waited).toBeGreaterThanOrEqual(busyTimeoutMs - 100); // it really waited the whole timeout ...
+    expect(freezeMs).toBeLessThan(busyTimeoutMs * 0.6);          // ... without blocking the event loop for it
     // after the peer lets go, the same call works
     await w.mergeBack();
     expect(ids(file)).toEqual([1, 10]);
@@ -158,12 +165,14 @@ describe("C3/C4/C7 across processes", () => {
     const p = peer();
     await p.send("open", { file, branch: "main" });
     await p.send("beginImmediate");
-    const release = (async () => { await p.send("hold", { ms: 700 }); await p.send("rollback"); })();
+    // the peer holds the lock for 1500 ms; a blocking implementation would freeze the loop for all of it (see C4 for the limit)
+    const holdMs = 1500;
+    const release = (async () => { await p.send("hold", { ms: holdMs }); await p.send("rollback"); })();
     const { result, freezeMs } = await maxFreeze(() => w.mergeBack());
     await release;
     console.log("C4b:", result.ok ? "ok" : result.error.message.slice(0, 160), "| max freeze", freezeMs, "ms");
     expect(result.ok).toBe(true);
-    expect(freezeMs).toBeLessThan(400);
+    expect(freezeMs).toBeLessThan(holdMs * 0.6);
   });
 
   it("C7: executeInstance / saveWork / attach / destroy while a peer holds the write lock on the sandbox's file", async () => {

@@ -161,7 +161,7 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 |---|---|---|
 | `attachInstance(id, path, { sourceBranch?, config?, resume? })` | Resolve the source branch, create the sandbox (or `resume` an existing one). Never creates a file; an empty file is `NOT_A_DOLTLITE_DATABASE`. Each file at most once per workspace (`INVALID_ARGUMENT`). | `Promise<void>` |
 | `detachInstance(id, { discard? })` / `destroy({ discard? })` | Delete sandbox branch(es), close connections. Refuses with `UNMERGED_WORK` if work would be lost, unless `discard: true`. | `Promise<void>` |
-| `close()` / `detachInstance(id, { keep: true })` | Close the connection(s) and **keep** the sandbox branch(es) with their saved commits and uncommitted changes. Nothing is checked or deleted, so it is safe at any time (also after a `partial` merge). Waits for in-flight attaches and calls. Resume later with the same `sandboxBranchName` and `attachInstance(…, { resume: true })` (7.4). `keep` with `discard` is `INVALID_ARGUMENT`; a failed `close` throws `WorkspaceOperationError` (operation `"close"`) and can be repeated. | `Promise<void>` |
+| `close()` / `detachInstance(id, { keep: true })` | Close the connection(s) and **keep** the sandbox branch(es) with their saved commits and uncommitted changes. Nothing is checked or deleted, so it is safe at any time (also after a `partial` merge). Waits for in-flight attaches and calls. Resume later with the same `sandboxBranchName` and `attachInstance(…, { resume: true })` (7.4). `keep` with `discard` is `INVALID_ARGUMENT`; a failed `close` throws `WorkspaceOperationError` (operation `"close"`) and can be repeated. The workspace **remembers** what it closed: a later `destroy()` on it still checks those sandboxes (`UNMERGED_WORK` while they hold work) and `destroy({ discard: true })` deletes them; re-attaching the file (`resume: true`) takes it back as a live instance. | `Promise<void>` |
 | `queryInstance(id, sql, params?)` | One read-only statement. | `Promise<unknown[]>` |
 | `executeInstance(id, sql, params?)` | A write. One call is one atomic unit. | `Promise<{ changes, lastInsertRowid, rows? }>` |
 | `executeBatch(id, [{ sql, params? }, …])` | Several statements, **each with its own parameters**, as one atomic unit (one transaction): any failure, guard refusal included, rolls back all of them. Each entry holds exactly one statement. An empty list does nothing. Also on `agentView()` and on a standalone `DoltLiteInstance` (`instance.executeBatch([...])`). | `Promise<{ changes, lastInsertRowid }>` |
@@ -184,12 +184,14 @@ Result shapes (all plain JSON):
 - `InstanceLog`: `{ instanceId, commits: LogCommit[] }` with `LogCommit` = `{ commit_hash, committer, email, date, message }` (all strings), newest first, the sandbox's own commits only.
 - `InstanceOutcome` of `saveWork` for an unchanged sandbox: `{ status: "skipped", detail: "nothing to commit" }`.
 
-`MergePreview` is `{ clean: boolean, instances: ConflictReport[] }`. A `ConflictReport` has `instanceId`, `sourceBranch`, `sandboxBranch`, `sourceDirty`, `dataConflicts: { table, count, rows? }[]`, `schemaConflicts: { table, description }[]` and `constraintViolations: { table, count }[]`. An `InstanceOutcome` is `{ instanceId, status: "succeeded" | "failed" | "skipped", detail?, commitHash?, error?: { message, retryable } }`. Everything the library builds itself is plain JSON.
+`MergePreview` is `{ clean: boolean, instances: ConflictReport[] }`. A `ConflictReport` has `instanceId`, `sourceBranch`, `sandboxBranch`, `sourceDirty`, `dataConflicts: { table, count, rows? }[]`, `schemaConflicts: { table, description }[]` and `constraintViolations: { table, count, rows? }[]` (`rows` with `includeRows`, section 7.9). An `InstanceOutcome` is `{ instanceId, status: "succeeded" | "failed" | "skipped", detail?, commitHash?, error?: { message, retryable } }`. Everything the library builds itself is plain JSON.
 
 ### Other exports of `doltlite-workspace`
 
 - `createDatabase(path, { schema?, commitMessage?, committer? })`: creates a new database file and returns its **canonical path** (section 12).
-- `listSandboxes(path, { sourceBranch?, prefix? })`, `deleteSandboxes(path, names, { sourceBranch?, prefix?, force? })`, `compactDatabase(path)`: housekeeping (section 12).
+- `listSandboxes(path, { sourceBranch?, prefix? })`, `findSandbox(name, { id: path, ... }, options?)`, `deleteSandboxes(path, names, { sourceBranch?, prefix?, force? })`, `compactDatabase(path)`: housekeeping (section 7.8 and 12).
+- `readConflicts(ws, preview, direction?)`, `resolveConflicts(ws, conflicts, decisions, { validate?, message? })`, `refusalOf(error)`: reading, resolving and classifying conflicts (section 7.9).
+- `setFaultHook(ws, hook)`: **for tests only**, injects a failure at a precise point of a merge (section 11).
 - `new DoltLiteInstance(path, adapter, options?)` with `doltliteAdapter`: a **standalone, unguarded** connection to one file, for your own tooling (reading a real branch, verifying, simulating a colleague in tests). See the table below.
 - `LibraryError` (has `code`), `WorkspaceOperationError` (has `operation`, `outcomes`, `reports`, `partial`, `problems`), `toJsonValue(value)`, `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`, `WORKSPACE_AGENT_GUIDE`.
 - Types: `WorkspaceOptions`, `LogCommit`, `MergeBackOptions`, `MergeValidationView`, `MergeValidator`, `ResolutionPlan`, `MergePreview`, `ConflictReport`, `InstanceOutcome`, `AgentWorkspace`, and the others named in the tables above.
@@ -474,6 +476,12 @@ for (const file of Object.values(files)) {
 - `listSandboxes` cannot tell whether another process still uses a sandbox. Decide with your own records; deleting a live sandbox makes that workspace's next write fail. Note that `latestCommitDate` of a sandbox that never saved anything is the date of the source commit it was copied from, not the sandbox's age.
 - `deleteSandboxes` only accepts names that start with the prefix, so your own branches are never touched.
 - `compactDatabase` **fails while any other connection has the file open** (in this or another process): run it when nothing else is attached. It changes nothing when it fails.
+- **One sandbox across several files: `findSandbox(name, { id: path, ... })`.** It answers, per file, whether that sandbox exists there and with what work (`{ id, sandbox?: SandboxInfo, error?: { code, message } }`), in the order given; a file that cannot be read (damaged, missing) is reported in its own `error` instead of stopping the others. Use it to adopt a leftover sandbox (attach those files with its name and `resume: true`) or to check where a recorded session still has work:
+
+  ```ts
+  const where = await findSandbox("ws-1a2b3c4d", { products: "./data/products.db", orders: "./data/orders.db" });
+  const filesWithIt = where.filter((w) => w.sandbox !== undefined).map((w) => w.id);
+  ```
 
 ### 7.9 Conflicts resolved in your own objects, then merged cleanly
 
@@ -488,58 +496,34 @@ When a peer changed the same data, a plan (section 6) can only say "this side wi
 5. Apply each decision to the fresh objects with your own domain code.
 6. Write the difference (the mapper's `diff` → `order` → `toSql`, or your own SQL), `saveWork`, and `mergeBack` again. Because the sandbox now contains everything on the source, this merge is clean, unless someone changed the source **again** in between: then loop (with a limit).
 
-**Reading conflicts.** A small helper (plain code, copy it) that hides `our_`/`their_`:
+**Reading conflicts: `readConflicts(ws, preview, direction?)`.** The library turns preview rows into orientation-free records (it hides `our_`/`their_`, and reads each table's primary key itself). `direction` is `"merge"` (default) for a `previewMerge`, `"sync"` for a `previewSync`. Every conflicting row must be in the preview (`includeRows: true`, a large enough `rowLimit`; `INVALID_ARGUMENT` otherwise).
 
 ```ts
-import { Workspace, WorkspaceOperationError, type MergePreview } from "doltlite-workspace";
+import { readConflicts, resolveConflicts, refusalOf, type RowConflict, type ConflictDecision } from "doltlite-workspace";
 
-type RowChange = "added" | "modified" | "removed";
-export interface ColumnConflict { column: string; base: unknown; sandbox: unknown; source: unknown; conflicting: boolean }
-export interface RowConflict {
-  instanceId: string;
-  table: string;
-  key: Record<string, unknown>;              // primary-key values of the row
-  base: Record<string, unknown> | null;      // the common ancestor (null: the row did not exist)
-  sandbox: Record<string, unknown> | null;   // your version (null: you deleted it)
-  source: Record<string, unknown> | null;    // the source's version (null: deleted there)
-  sandboxChange: RowChange;
-  sourceChange: RowChange;
-  columns: ColumnConflict[];                 // only the columns that differ between any two versions
-}
-
-export const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
-/** `direction`: "merge" for a previewMerge, "sync" for a previewSync. `keyColumns` names each table's primary key. */
-export function readConflicts(preview: MergePreview, direction: "merge" | "sync", keyColumns: (instanceId: string, table: string) => readonly string[]): RowConflict[] {
-  const sandboxSide = direction === "merge" ? "their" : "our";
-  const sourceSide = direction === "merge" ? "our" : "their";
-  const out: RowConflict[] = [];
-  for (const report of preview.instances) {
-    for (const t of report.dataConflicts) {
-      const rows = (t.rows ?? []) as Record<string, unknown>[];
-      if (rows.length < t.count) throw new Error(`${report.instanceId}.${t.table}: ${t.count} conflicting rows but only ${rows.length} read; raise rowLimit`);
-      for (const r of rows) {
-        const cols = Object.keys(r).filter((k) => k.startsWith("base_")).map((k) => k.slice("base_".length));
-        const version = (side: string, gone: boolean): Record<string, unknown> | null =>
-          gone ? null : Object.fromEntries(cols.map((c) => [c, r[`${side}_${c}`]]));
-        const sandboxChange = r[`${sandboxSide}_diff_type`] as RowChange;
-        const sourceChange = r[`${sourceSide}_diff_type`] as RowChange;
-        const base = version("base", sandboxChange === "added" && sourceChange === "added");
-        const sandbox = version(sandboxSide, sandboxChange === "removed");
-        const source = version(sourceSide, sourceChange === "removed");
-        const some = (sandbox ?? source ?? base) as Record<string, unknown>;
-        const key = Object.fromEntries(keyColumns(report.instanceId, t.table).map((c) => [c, some[c]]));
-        const columns = cols
-          .map((c) => ({ column: c, base: base?.[c] ?? null, sandbox: sandbox?.[c] ?? null, source: source?.[c] ?? null }))
-          .filter((x) => !(sameValue(x.base, x.sandbox) && sameValue(x.base, x.source)))
-          .map((x) => ({ ...x, conflicting: sandbox !== null && source !== null && !sameValue(x.sandbox, x.base) && !sameValue(x.source, x.base) && !sameValue(x.sandbox, x.source) }));
-        out.push({ instanceId: report.instanceId, table: t.table, key, base, sandbox, source, sandboxChange, sourceChange, columns });
-      }
-    }
-  }
-  return out;
-}
+const conflicts: RowConflict[] = await readConflicts(ws, await ws.previewMerge({ includeRows: true, rowLimit: 1000 }));
+// each RowConflict:
+//   conflictId: "catalog/products/{\"id\":3}"         stable, quoted by decisions
+//   instanceId, table, key (primary-key values), kind: "both-modified" | "sandbox-deleted-source-modified" | "sandbox-modified-source-deleted" | "both-added"
+//   base / sandbox / source: the three versions (null: deleted there, or for base: both added)
+//   sandboxChange / sourceChange: "added" | "modified" | "removed"
+//   columns: only the differing columns, each { column, base, sandbox, source, sandboxChanged, sourceChanged, conflicting, defaultChoice }
+//            defaultChoice is the side that changed it alone, or null when both did (a decision is required)
+//   allowedResolutions: ["sandbox", "source", "columns"] (no "columns" when a side deleted the row)
+//   wholeRowLoses: { sandbox: [...], source: [...] }: the columns a whole-row choice would undo (the pitfall of section 6)
 ```
+
+**Resolving without writing the loop yourself: `resolveConflicts(ws, conflicts, decisions, { validate?, message? })`.** When every answer is "my row", "their row" or "per column, mine or theirs", the library runs steps 3 to 6 for you: it syncs from the source with "source" for every instance with conflicts, writes each final row by primary key (parameterized, one atomic batch per database), saves (the decisions become the commit message: the audit trail) and merges with your `validate`. Decisions are JSON and are checked strictly first (exactly one per conflict, an allowed `take`, only differing columns, a choice for every column changed on both sides, no extra properties), so they may come from a UI or an LLM. A column not named follows its `defaultChoice`, so a change the other side made to another column of the same row is kept.
+
+```ts
+const decisions: ConflictDecision[] = [
+  { conflictId: 'catalog/products/{"id":3}', take: "columns", columns: { price_cents: "sandbox" } },   // my price, their name
+  { conflictId: 'crm/customers/{"id":"cust-0006"}', take: "source" }
+];
+await resolveConflicts(ws, conflicts, decisions, { validate });   // throws like mergeBack if refused again (the source moved): read again
+```
+
+Use the loop below instead when an answer is neither side (a third value, a re-numbered key, merged duplicates) or must go through your domain objects.
 
 Values in a `RowConflict` are **JSON-encoded** like every preview row (a big integer is a decimal string, a BLOB `{ "$base64": … }`): decode them (`BigInt(s)`, `Buffer.from(b64, "base64")`) in your `setColumn` for such columns. A record with `conflicting: true` columns is "both changed the same cell"; `sandbox === null` or `source === null` is "one side deleted, the other changed"; `sandboxChange === "added" && sourceChange === "added"` is "both created the same key". Columns where only one side changed are listed too (with `conflicting: false`): the source's version keeps the source's ones, and **yours must be re-applied** if you keep your side, because step 3 replaced the whole row.
 
@@ -576,7 +560,7 @@ function applyDecision(products: Product[], c: RowConflict, d: Decision): void {
     products.push(p);
   }
   if (d.take === "mine") {
-    for (const col of c.columns) if (!sameValue(col.sandbox, col.base)) setColumn(p, col.column, col.sandbox);   // every column YOU changed
+    for (const col of c.columns) if (col.sandboxChanged) setColumn(p, col.column, col.sandbox);   // every column YOU changed
   } else {
     for (const [column, value] of Object.entries(d.values)) setColumn(p, column, value);                         // a third value
   }
@@ -588,7 +572,7 @@ export async function mergeResolvingInObjects(ws: Workspace, decide: Decide, att
     catch (error) { if (!blockedByConflicts(error) || attempt >= attempts) throw error; }
 
     const preview = await ws.previewMerge({ includeRows: true, rowLimit: 1000 });             // 1. what conflicts
-    const conflicts = readConflicts(preview, "merge", () => ["id"]);
+    const conflicts = await readConflicts(ws, preview, "merge");
     const decisions = await decide(conflicts);                                                // 2. ask
 
     await ws.syncFromSource({                                                                 // 3. take the source in
@@ -618,31 +602,19 @@ const decideOnConsole: Decide = async (conflicts) => {
 };
 ```
 
-**Telling refusals apart.** A refused `mergeBack` can need three different treatments; classify it first:
+**Telling refusals apart: `refusalOf(error)`.** A refused `mergeBack` can need different treatments; classify it first. It returns `"partial"` (finish with `mergeBack()`, never discard), `"rules"` (your `validate` said no: `error.problems`), `"constraints"` (fix these first: they also block a sync), `"schema"`, `"conflicts"` or `"other"` (not a `WorkspaceOperationError`):
 
 ```ts
-type Refusal = "partial" | "conflicts" | "constraints" | "schema" | "rules" | "other";
-function refusalOf(error: unknown): Refusal {
-  if (!(error instanceof WorkspaceOperationError)) return "other";
-  if (error.partial) return "partial";                                                  // finish with mergeBack(), never discard
-  if (error.problems.length > 0) return "rules";                                        // your validate hook said no
-  if (error.reports.some((r) => r.constraintViolations.length > 0)) return "constraints"; // fix these first: they also block a sync
-  if (error.reports.some((r) => r.schemaConflicts.length > 0)) return "schema";
-  if (error.reports.some((r) => r.dataConflicts.length > 0)) return "conflicts";
-  return "other";
+try { await ws.mergeBack({ validate }); }
+catch (error) {
+  switch (refusalOf(error)) {
+    case "partial": /* call mergeBack() again */ break;
+    case "conflicts": /* readConflicts, decide, resolveConflicts */ break;
+    case "constraints": /* previewMerge({ includeRows: true }): constraintViolations[].rows; fix, save, merge */ break;
+    case "rules": /* sync, fix the data, save, merge */ break;
+    default: throw error;
+  }
 }
-```
-
-**Primary keys for `readConflicts`** come from your schema, or from SQLite itself (allowed in a workspace):
-
-```ts
-async function primaryKeyOf(ws: Workspace, instanceId: string, table: string): Promise<string[]> {
-  const rows = (await ws.queryInstance(instanceId, "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", [table])) as { name: string }[];
-  return rows.map((r) => r.name);
-}
-// collect them before calling readConflicts, which is synchronous:
-// const pks = new Map<string, string[]>(); for each report/table: pks.set(`${id}.${table}`, await primaryKeyOf(ws, id, table));
-// readConflicts(preview, "merge", (id, table) => pks.get(`${id}.${table}`) ?? [])
 ```
 
 **Notes**
@@ -650,10 +622,10 @@ async function primaryKeyOf(ws: Workspace, instanceId: string, table: string): P
 - **The loop above is the one-graph shape.** With several databases and graphs: classify each refusal (`refusalOf`), handle `constraints` first, then `conflicts`, then `rules`; keep one decision type per question kind (for example `mine | theirs | values` for conflicts, `rename | adopt` for a duplicate, `substitute | remove | restore` for a broken rule); and in step 4 re-compose every graph.
 - **Policies and questions together:** step 3's plan may also answer some conflicts by rule, without asking. Example: stock counts from the warehouse scanners always win: `{ inventory: { default: "source", tables: { stock: "sandbox" } } }` keeps your whole `stock` rows (whole rows, see section 6), so leave those conflicts out of the questions and report them as "resolved by policy". `force: true` on `mergeBack` is the blunt version: your sandbox wins every conflicting row of every table.
 - **`SOURCE_DIRTY`** is not a conflict: someone left uncommitted edits on the source branch (`status()` shows `sourceDirty: true`). Report it and retry later (their owner must commit or discard them); never work around it.
-- **Detect early instead:** after `saveWork`, `previewSync({ includeRows: true })` shows the same conflicts before you try to merge (`readConflicts(preview, "sync", …)`). Step 3 onwards is identical.
+- **Detect early instead:** after `saveWork`, `previewSync({ includeRows: true })` shows the same conflicts before you try to merge (`await readConflicts(ws, preview, "sync")`). Step 3 onwards is identical.
 - **Several databases and graphs:** step 3 syncs every instance at once (all or nothing); in step 4 re-read and re-compose **every** graph whose rows may have changed, and route each conflict to the graph that owns its table (`c.instanceId`, `c.table`).
 - **Children and new records:** when a peer took the key of a record you created (both `added`), the usual answer is to give **yours a new key** in step 5 (after the sync, `ctx.nextInt` sees the peer's row) and keep both; when you re-key a parent, its children follow (their foreign keys are filled from the parent). Check whether any of your child rows ended up under the peer's record after step 3 and move or delete them.
-- **Constraint violations** (`report.constraintViolations`, for example both sides created the same `sku` under different ids) carry no rows and **also block `syncFromSource`** (`previewSync` still works and reports them, `clean: false`, without throwing), so fix them first, in the current sandbox: find the clash by reading the source's current rows from inside the sandbox with DoltLite's table function `dolt_at_<table>(branch)` (read-only, allowed by the guard, also through an agent view), re-read the sandbox and compose fresh objects (your earlier work is already written there), change them, write the difference, `saveWork`, then merge (or run the data-conflict loop). Two usual answers: **rename yours** (a new `sku`), or **adopt theirs**: remove your record, add an object holding an **exact copy** of their row (read with `dolt_at_<table>`; identical inserts on both sides merge cleanly), and point your references (children, links, rows in other databases) at its key:
+- **Constraint violations** (`report.constraintViolations`, for example both sides created the same `sku` under different ids) are not data conflicts (no `readConflicts` records) and **also block `syncFromSource`** (`previewSync` still works and reports them, `clean: false`, without throwing), so fix them first, in the current sandbox. `previewMerge({ includeRows: true })` lists the violating rows of the merged data in `constraintViolations[].rows`: each row with its columns plus `violation_type` (for example `"unique index"`) and `violation_info` (JSON naming the columns, for example `{"Columns": ["sku"], ...}`); both clashing rows are listed. To tell yours from theirs, compare with the source's current rows, read from inside the sandbox with DoltLite's table function `dolt_at_<table>(branch)` (read-only, allowed by the guard, also through an agent view). Re-read the sandbox and compose fresh objects (your earlier work is already written there), change them, write the difference, `saveWork`, then merge (or run the data-conflict loop). Two usual answers: **rename yours** (a new `sku`), or **adopt theirs**: remove your record, add an object holding an **exact copy** of their row (read with `dolt_at_<table>`; identical inserts on both sides merge cleanly), and point your references (children, links, rows in other databases) at its key:
 
   ```ts
   const theirs = (await ws.queryInstance("catalog", "SELECT id, sku FROM dolt_at_products(?)", [report.sourceBranch])) as { id: number; sku: string }[];
@@ -1169,6 +1141,15 @@ A standalone connection may be open on a file while a workspace has it attached 
 
 Then assert the merge is refused (a conflict, a constraint violation, or your `validate` problems), that no database moved (heads equal what the peer left), and, after your resolution, the exact final rows: yours where you won, the peer's where they won, and the peer's other changes intact.
 
+**Injecting failures (tests only): `setFaultHook(ws, hook)`.** To test how your application handles a partial merge or a crash at a precise moment, give a workspace a hook that is called at each point of the merge engine and throws where you want the failure: `afterPrepare:<instanceId>` (a throw aborts the whole call, like a crash), `beforeCommit:<instanceId>` (that instance's commit fails, the others go on: a **real partial merge** when another instance committed first), `afterCommit:<instanceId>` (a throw aborts after that instance committed). Remove it with `setFaultHook(ws, undefined)`. Never use it in production code.
+
+```ts
+setFaultHook(ws, (point) => { if (point === "beforeCommit:orders") throw new Error("injected"); });
+const e = await ws.mergeBack().catch((x) => x);        // WorkspaceOperationError, partial: true (products committed, orders not)
+setFaultHook(ws, undefined);
+await ws.mergeBack();                                   // finishes: products "skipped", orders "succeeded"
+```
+
 **Always close what you open** (`destroy` or `close`, `DoltLiteInstance.close`, `hints.stop()`), especially on Windows where open files cannot be deleted.
 
 ---
@@ -1280,7 +1261,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `NOT_ALLOWED_IN_WORKSPACE` | The guard refused a function, table, `ATTACH`/`DETACH`/`VACUUM`, a TEMP object or a pragma outside the allowlist (named in the message); or a row resolution would fire a trigger the merge brings in (`allowNewTriggers`); or the agent view was asked to decide conflicts. |
 | `FILE_NOT_FOUND` | The file does not exist (attach never creates; use `createDatabase`). |
 | `FILE_EXISTS` | `createDatabase` refuses to overwrite. Treat as "already there". |
-| `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, a file that is not a database at all, an in-memory or temp database, or one using `dolt_nonlocal_tables`. Raised by `attachInstance`, `listSandboxes`, `deleteSandboxes` and a standalone `DoltLiteInstance` opened on a branch; nothing is created next to the file. |
+| `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, a file that is not a database at all, an in-memory or temp database, or one using `dolt_nonlocal_tables`. Raised by every call that opens a database file (`attachInstance`, `listSandboxes`, `deleteSandboxes`, `compactDatabase`, a standalone `DoltLiteInstance` with or without a branch), before the driver touches it; nothing is created next to the file. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot be guarded. Install the verified version or update the library. |
 | `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder, a branch name without the sandbox prefix for `deleteSandboxes`…). |
 

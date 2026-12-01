@@ -85,6 +85,37 @@ export async function listSandboxes(filePath: string, options: SandboxListOption
   return withSource(filePath, sourceBranch, adapter, (inst) => readSandboxes(inst, sourceBranch, prefix));
 }
 
+/** One file's answer of `findSandbox`. */
+export interface SandboxLocation {
+  /** The key you gave for the file. */
+  id: string;
+  /** The sandbox in that file, when it exists there. */
+  sandbox?: SandboxInfo;
+  /** Set when the file could not be read (for example NOT_A_DOLTLITE_DATABASE or FILE_NOT_FOUND); the other files are still answered. */
+  error?: { code: string; message: string };
+}
+
+/**
+ * Find one sandbox (by name) in several database files at once: which files hold it, and with what work. Built for
+ * housekeeping and recovery (a leftover sandbox that no record claims, a session to adopt). Read-only. One unreadable file
+ * does not stop the others: it is reported in its entry's `error` (code and a path-free message).
+ */
+export async function findSandbox(name: string, files: Readonly<Record<string, string>>, options: SandboxListOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<SandboxLocation[]> {
+  if (typeof name !== "string" || name.length === 0) throw new LibraryError("INVALID_ARGUMENT", "name must be a non-empty sandbox name.");
+  if (typeof files !== "object" || files === null) throw new LibraryError("INVALID_ARGUMENT", "files must be an object { id: path }.");
+  const out: SandboxLocation[] = [];
+  for (const [id, file] of Object.entries(files)) {
+    try {
+      const found = (await listSandboxes(file, options, adapter)).find((s) => s.name === name);
+      out.push(found === undefined ? { id } : { id, sandbox: found });
+    } catch (e) {
+      if (!(e instanceof LibraryError)) throw e;
+      out.push({ id, error: { code: e.code, message: e.message } });
+    }
+  }
+  return out;
+}
+
 /**
  * Delete sandbox branches by name. Only names that start with the prefix are accepted, so with the default prefix ("ws-") your own
  * branches are safe as long as none of them starts with it. A custom prefix widens that: pass one that only sandboxes use (ISSUE A-4).

@@ -1,6 +1,7 @@
 import { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 import type { IDatabaseDriverAdapter } from "./adapter/types.js";
-import { LibraryError, WorkspaceOperationError, annotateError } from "./errors.js";
+import { LibraryError, WorkspaceOperationError, annotateError, failedOutcome } from "./errors.js";
+import { deleteSandboxes as deleteSandboxBranches, listSandboxes, type SandboxInfo } from "./maintenance.js";
 import { DEFAULT_BUSY_TIMEOUT_MS, type DoltLiteInstance } from "./instance.js";
 import { getRegistry } from "./internal/registry.js";
 import { resolveSandboxName } from "./internal/naming.js";
@@ -34,6 +35,18 @@ export class Workspace {
   private readonly pendingAttaches = new Set<Promise<unknown>>();
   /** destroy calls run one after the other (ISSUE L-3). */
   private destroyQueue: Promise<unknown> = Promise.resolve();
+  /**
+   * Instances closed with close() or detachInstance({ keep: true }), by canonical file path: their sandboxes still exist, so a
+   * later destroy() must still check and delete them (ISSUE L-7). Re-attaching the file takes it out of here.
+   */
+  private readonly closed = new Map<string, { id: string; sourceBranch: string }>();
+
+  /** Remember an instance whose connection is being closed while its sandbox is kept. */
+  #rememberClosed(inst: DoltLiteInstance): void {
+    const owner = inst.state.owner;
+    if (owner !== undefined) this.closed.set(inst.filePath, { id: inst.id, sourceBranch: owner.sourceBranch });
+    this.instances.delete(inst.id);
+  }
 
   constructor(options: WorkspaceOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter) {
     getRegistry(); // an incompatible registry throws here, at first use (D34)
@@ -89,6 +102,7 @@ export class Workspace {
       id, filePath, options
     );
     this.instances.set(id, instance);
+    this.closed.delete(instance.filePath); // attached again (resume): handled as a live instance from now on
   }
 
   getInstance(id: string): DoltLiteInstance {
@@ -223,7 +237,7 @@ export class Workspace {
     const discard = options.discard === true;
     if (options.keep === true) {
       if (discard) throw new LibraryError("INVALID_ARGUMENT", "detachInstance takes keep or discard, not both: keep closes the connection and keeps the sandbox, discard deletes it.", id);
-      const outcomes = await closeConnections([instance], (i) => { this.instances.delete(i.id); });
+      const outcomes = await closeConnections([instance], (i) => this.#rememberClosed(i));
       const failed = outcomes[0];
       if (failed?.status === "failed") throw annotateError((failed as unknown as { cause: unknown }).cause, id);
       return;
@@ -269,10 +283,20 @@ export class Workspace {
 
   async #closeNow(): Promise<void> {
     await Promise.allSettled([...this.pendingAttaches]);
-    const outcomes = await closeConnections(this.allInstances(), (i) => { this.instances.delete(i.id); });
+    const outcomes = await closeConnections(this.allInstances(), (i) => this.#rememberClosed(i));
     const failures = outcomes.filter((o) => o.status === "failed");
     if (failures.length > 0) {
       throw new WorkspaceOperationError("close", `${failures.length} of ${outcomes.length} connection(s) could not be closed. Call close again to retry.`, outcomes);
+    }
+  }
+
+  /** The sandbox of a closed instance, read from its file; undefined when the file or the sandbox no longer exists. */
+  async #closedSandbox(filePath: string, sourceBranch: string): Promise<SandboxInfo | undefined> {
+    try {
+      return (await listSandboxes(filePath, { sourceBranch, prefix: this.prefix }, this.adapter)).find((s) => s.name === this.sandboxBranchName);
+    } catch (e) {
+      if (e instanceof LibraryError && e.code === "FILE_NOT_FOUND") return undefined; // the file is gone: nothing left to delete
+      throw e;
     }
   }
 
@@ -281,8 +305,34 @@ export class Workspace {
     // an attach that was in flight when destroy started is part of this workspace too (ISSUE L-1)
     await Promise.allSettled([...this.pendingAttaches]);
     const instances = this.allInstances();
-    if (!discard) await assertNothingUnmerged(instances);
+    // closed instances (close / detachInstance keep) still have their sandboxes: check them like live ones (ISSUE L-7)
+    const closed = [...this.closed];
+    if (!discard) {
+      await assertNothingUnmerged(instances);
+      const problems: string[] = [];
+      for (const [filePath, c] of closed) {
+        const s = await this.#closedSandbox(filePath, c.sourceBranch);
+        if (s !== undefined && (s.dirty || s.unmergedCommits > 0)) {
+          problems.push(`${c.id} (closed): ${s.unmergedCommits} commit(s) not merged into ${c.sourceBranch}${s.dirty ? "; uncommitted changes" : ""}`);
+        }
+      }
+      if (problems.length > 0) {
+        throw new LibraryError("UNMERGED_WORK", `Refusing to delete sandbox work that is not merged. ${problems.join(" | ")}. Attach the file again with resume: true and merge, or pass discard: true to delete it.`);
+      }
+    }
     const outcomes = await deleteSandboxes(instances, discard, (i) => { this.instances.delete(i.id); });
+    for (const [filePath, c] of closed) {
+      try {
+        if ((await this.#closedSandbox(filePath, c.sourceBranch)) !== undefined) {
+          const [r] = await deleteSandboxBranches(filePath, [this.sandboxBranchName], { sourceBranch: c.sourceBranch, prefix: this.prefix, force: discard }, this.adapter);
+          if (r?.status !== "deleted") throw new LibraryError("UNMERGED_WORK", `The sandbox of the closed instance "${c.id}" was not deleted (${r?.detail ?? r?.status ?? "unknown"}).`, c.id);
+        }
+        this.closed.delete(filePath);
+        outcomes.push({ instanceId: c.id, status: "succeeded", detail: `sandbox branch ${this.sandboxBranchName} of a closed instance deleted` });
+      } catch (e) {
+        outcomes.push(failedOutcome(c.id, e, `could not delete the sandbox branch of the closed instance "${c.id}"`));
+      }
+    }
     const failures = outcomes.filter((o) => o.status === "failed");
     if (failures.length > 0) {
       throw new WorkspaceOperationError("destroy", `${failures.length} of ${outcomes.length} sandbox branch(es) could not be deleted. Call destroy again to retry.`, outcomes);

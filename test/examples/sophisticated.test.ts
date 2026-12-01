@@ -2,7 +2,11 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// These tests spawn real processes; on a loaded CI runner they slow down about 5x (the slowest takes about 4 s idle).
+// 60 s is 15x the idle worst case, so a timeout means a hang, not a busy machine.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 import { DoltLiteInstance, LibraryError, Workspace, doltliteAdapter } from "doltlite-workspace";
 import { COMMITTER, DB_IDS, ensureDatabases, filesIn, type Files } from "../../examples/sophisticated/databases.ts";
 import { run, type RunOptions, type RunResult } from "../../examples/sophisticated/main.ts";

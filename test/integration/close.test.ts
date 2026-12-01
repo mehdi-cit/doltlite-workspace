@@ -73,6 +73,53 @@ describe("Workspace.close", () => {
   });
 });
 
+describe("destroy after close (ISSUE L-7: a closed workspace used to forget its sandboxes)", () => {
+  it("destroy({ discard: true }) deletes the sandboxes of closed instances", async () => {
+    const a = fixture({ noBranch: true, name: "a.db" }).file;
+    const b = fixture({ noBranch: true, name: "b.db" }).file;
+    const ws = newWs("ws-closed1");
+    await ws.attachInstance("a", a);
+    await ws.attachInstance("b", b);
+    await ws.executeInstance("a", "UPDATE t SET v = ? WHERE id = 1", ["work"]);
+    await ws.saveWork("work");
+    await ws.close();
+    await ws.destroy({ discard: true });
+    expect(names(a)).not.toContain("ws-closed1");
+    expect(names(b)).not.toContain("ws-closed1");
+    expect(inspect.rows(a, "main", "SELECT v FROM t WHERE id = 1")).toEqual([{ v: "base" }]);   // discarded, never merged
+  });
+
+  it("destroy() refuses with UNMERGED_WORK while a closed sandbox holds work, and deletes it once merged", async () => {
+    const { file } = fixture({ noBranch: true });
+    const ws = newWs("ws-closed2");
+    await ws.attachInstance("p", file);
+    await ws.executeInstance("p", "UPDATE t SET v = ? WHERE id = 1", ["work"]);
+    await ws.saveWork("work");
+    await ws.close();
+    expect(await codeOf(ws.destroy())).toBe("UNMERGED_WORK");
+    expect(names(file)).toContain("ws-closed2");                       // nothing was deleted
+    await ws.attachInstance("p", file, { resume: true });              // taken back: normal handling again
+    await ws.mergeBack();
+    await ws.close();
+    await ws.destroy();                                                // merged now: deleted without discard
+    expect(names(file)).not.toContain("ws-closed2");
+  });
+
+  it("covers detachInstance({ keep: true }) too, and a closed file that was deleted meanwhile", async () => {
+    const a = fixture({ noBranch: true, name: "a.db" });
+    const b = fixture({ noBranch: true, name: "b.db" });
+    const ws = newWs("ws-closed3");
+    await ws.attachInstance("a", a.file);
+    await ws.attachInstance("b", b.file);
+    await ws.detachInstance("a", { keep: true });
+    await ws.close();
+    fs.rmSync(b.file, { force: true });                                // gone: nothing left to delete there
+    await ws.destroy({ discard: true });
+    expect(names(a.file)).not.toContain("ws-closed3");
+    await ws.destroy({ discard: true });                               // safe to repeat
+  });
+});
+
 describe("detachInstance({ keep: true })", () => {
   it("closes one instance and keeps its sandbox; the others stay attached", async () => {
     const a = fixture({ noBranch: true, name: "a.db" }).file;

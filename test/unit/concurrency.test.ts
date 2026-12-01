@@ -167,9 +167,10 @@ describe("busy retry", () => {
     expect(calls).toBe(1);
   });
 
-  it("the native slice is min(busyTimeoutMs, 100)", () => {
-    expect(nativeBusySlice(5000)).toBe(100);
+  it("the native slice is min(busyTimeoutMs, 50) (ISSUE C-8: one native wait can take about twice the slice)", () => {
+    expect(nativeBusySlice(5000)).toBe(50);
     expect(nativeBusySlice(50)).toBe(50);
+    expect(nativeBusySlice(30)).toBe(30);
     expect(nativeBusySlice(0)).toBe(0);
   });
 

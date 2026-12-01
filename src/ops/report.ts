@@ -31,10 +31,17 @@ export async function readConflictReport(conn: Conn, base: ReportBase, rowLimit?
     table: String(r.table_name),
     description: String(r.description ?? "")
   }));
-  const constraintViolations = (await conn.all('SELECT "table" AS tbl, num_violations FROM dolt_constraint_violations ORDER BY "table"')).map((r) => ({
-    table: String(r.tbl),
-    count: Number(r.num_violations)
-  }));
+  const constraintViolations: ConflictReport["constraintViolations"] = [];
+  for (const r of await conn.all('SELECT "table" AS tbl, num_violations FROM dolt_constraint_violations ORDER BY "table"')) {
+    const table = String(r.tbl);
+    const entry: ConflictReport["constraintViolations"][number] = { table, count: Number(r.num_violations) };
+    if (rowLimit !== undefined && rowLimit > 0) {
+      // the rows that break the constraint, as the merged data has them (ISSUE R-1: apps used to hand-write dolt_at_<table> queries)
+      const rows = await conn.all(`SELECT * FROM ${quoteIdent("dolt_constraint_violations_" + table)} LIMIT ?`, [rowLimit]);
+      entry.rows = rows.map((row) => toJsonValue(row));
+    }
+    constraintViolations.push(entry);
+  }
   return { ...base, dataConflicts, schemaConflicts, constraintViolations };
 }
 

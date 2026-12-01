@@ -10,7 +10,9 @@ import pkg from "../../package.json" with { type: "json" };
 /** The runtime exports of the package: spec section 5 plus WorkspaceOperationError, LibraryError and createDatabase (added later, DEVIATIONS 33). */
 const EXPECTED_EXPORTS = [
   "DoltLiteInstance", "LibraryError", "WORKSPACE_AGENT_GUIDE", "WORKSPACE_ALLOWED_DOLT_FUNCTIONS", "Workspace",
-  "WorkspaceOperationError", "createDatabase", "doltliteAdapter", "toJsonValue", "listSandboxes", "deleteSandboxes", "compactDatabase"
+  "WorkspaceOperationError", "createDatabase", "doltliteAdapter", "toJsonValue", "listSandboxes", "deleteSandboxes", "compactDatabase",
+  // ISSUE R-1: the conflict helpers every application used to copy, fault injection for app tests, and findSandbox
+  "findSandbox", "readConflicts", "refusalOf", "resolveConflicts", "setFaultHook"
 ];
 
 /** Public methods per class (spec section 5). */

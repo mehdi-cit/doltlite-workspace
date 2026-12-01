@@ -121,7 +121,7 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `attachInstance(id, path, options?)` | Attach a file: resolve the source branch, create (or `resume`) the sandbox. Each file once per workspace (`INVALID_ARGUMENT` otherwise); an empty file is `NOT_A_DOLTLITE_DATABASE`. |
 | `detachInstance(id, { discard? })`, `destroy({ discard? })` | Delete sandbox branches and close connections. Refuse with `UNMERGED_WORK` unless `discard: true`. |
 | `executeBatch(id, [{ sql, params? }, …])` | Several parameterized statements as one atomic unit (one transaction); any failure rolls back all of them. |
-| `close()`, `detachInstance(id, { keep: true })` | Close connections and **keep** the sandbox branches and their uncommitted changes (a planned stop; resume later with the same `sandboxBranchName` and `resume: true`). Nothing is checked or deleted. |
+| `close()`, `detachInstance(id, { keep: true })` | Close connections and **keep** the sandbox branches and their uncommitted changes (a planned stop; resume later with the same `sandboxBranchName` and `resume: true`). Nothing is checked or deleted. A later `destroy()` on the same workspace still handles the closed sandboxes. |
 | `getInstance(id)` | The `DoltLiteInstance` of one attached file. |
 | `queryInstance(id, sql, params?)` | Read-only, exactly one statement. |
 | `executeInstance(id, sql, params?)` | Write; one call is one atomic unit. Returns `{ changes, lastInsertRowid, rows? }`. Parameters: see [Values and JSON](#values-and-json). |
@@ -132,6 +132,10 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `previewMerge()` / `mergeBack(options?)` | Merge every sandbox into its source branch; a refusal in any instance changes none, and a re-run finishes a `partial` one. `mergeBack({ validate })` runs your own rules on the merged data, with every file locked, before anything is committed. |
 | `agentView()` | A narrowed object to hand to an agent: work, save, preview and sync in the sandboxes; no `mergeBack`, `destroy`, attach, or file paths, and no `force` or `resolutions` on its `syncFromSource` (the agent cannot decide conflicts). |
 | `listSandboxes(path)`, `deleteSandboxes(path, names)`, `compactDatabase(path)` | Housekeeping: find and delete leftover sandboxes (only names that start with the prefix, so pass a prefix none of your own branches uses; work is kept unless `force`), and reclaim space (`dolt_gc`, needs the file to itself). Plain functions. |
+| `findSandbox(name, { id: path })` | Where one sandbox exists across several files, and with what work; a damaged file is reported per file. |
+| `readConflicts(ws, preview)`, `refusalOf(error)` | Orientation-free conflict records (three versions, per-column defaults, what a whole-row choice would undo) and the kind of a refused merge. |
+| `resolveConflicts(ws, conflicts, decisions)` | Per-column (or whole-row) resolution by rebasing, then merge; JSON decisions checked strictly, so they may come from a UI or an LLM. |
+| `setFaultHook(ws, hook)` | Tests only: make a merge fail at a precise point (a real partial merge, a crash after prepare or commit). |
 | `new DoltLiteInstance(path, adapter, options?)` | Standalone, unguarded use of one file for the host's own tooling. |
 
 Calls that act on every instance (`saveWork`, `mergeBack`, `syncFromSource`) return one outcome per instance, so an empty workspace (after `destroy`) returns `[]`: check `outcomes.length` if that matters to you.

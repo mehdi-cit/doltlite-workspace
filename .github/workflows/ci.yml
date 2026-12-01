@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # 22.12.0 is the declared floor (package.json "engines"); 24 is the current line
+        node: ["22.12.0", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Install (exact versions from package-lock.json)
+        run: npm ci
+      - name: Typecheck and tests with coverage thresholds
+        run: npm run check
+      - name: Adversarial suite (builds dist first)
+        run: npm run test:adversarial
+      - name: Packed package smoke test (CommonJS and ESM consumers)
+        run: npm run test:smoke
+      - name: Examples typecheck
+        run: npm run typecheck:examples
