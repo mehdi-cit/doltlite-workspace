@@ -2,12 +2,13 @@
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { WorkspaceOperationError, createDatabase, refusalOf } from "../../src/index.js";
-import { JobProcess, ProcessCrashedError } from "../../dist/isolated/index.js";
 import { openDb } from "../support/driver.js";
 import { makeTempDir } from "../support/tmp.js";
 import { assertFreshBuild } from "./support-unmanaged.js";
 
 assertFreshBuild(); // the child process runs dist/
+// loaded at run time: the type check runs before the build and must not need dist/
+const { JobProcess, ProcessCrashedError } = (await import(new URL("../../dist/isolated/index.js", import.meta.url).href)) as typeof import("../../src/isolated/index.js");
 const ends: { nativeCrash: boolean }[] = [];
 const jobs = new URL("../support/isolated-jobs.mjs", import.meta.url);
 const db = new JobProcess(jobs, { onCrash: (e) => ends.push(e) });
