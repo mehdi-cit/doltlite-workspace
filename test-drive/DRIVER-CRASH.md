@@ -1,6 +1,10 @@
 # Rare native crash in `@dolthub/doltlite` (issue C-1): cause and evidence
 
-The reports for the DoltLite team are `upstream/issue-1-file-names.md` and `upstream/issue-2-diff-stat.md`, for https://github.com/dolthub/doltlite/issues (both defects are in the engine, not in the Node package). They have not been sent.
+Reported to the DoltLite team on 2026-12-24 (both defects are in the engine, not in the Node package):
+
+- [dolthub/doltlite#6630](https://github.com/dolthub/doltlite/issues/6630): the rare crash when a file is opened on Windows (text: `upstream/issue-1-file-names.md`).
+- [dolthub/doltlite#6631](https://github.com/dolthub/doltlite/issues/6631): the crash with tables named `stat` or `summary` (text: `upstream/issue-2-diff-stat.md`).
+- [dolthub/doltlite#6632](https://github.com/dolthub/doltlite/issues/6632): the crashes under Bun on Windows (details: `docs/BUN_CRASH.md`).
 
 **Summary.** On Windows, `doltlite.node` 0.51.15 sometimes dies with an access violation (0xC0000005) when it opens or locks a file. DoltLite opens the database file and its lock file through the SQLite VFS with a file name that it allocated itself. The VFS asks `sqlite3_uri_parameter()` / `sqlite3_uri_boolean()` for `exclusive` and `psow` on that name. Those functions walk **backwards** from the name until they find four zero bytes, which only names made by SQLite (`sqlite3_create_filename`, or the name SQLite passes to `xOpen`) have in front of them. With any other name the walk reads whatever lies before the allocation, and now and then reaches an unmapped page.
 
