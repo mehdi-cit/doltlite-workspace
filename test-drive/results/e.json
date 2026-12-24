@@ -1,0 +1,42 @@
+{
+  "E1": {
+    "title": "Three-way merge model against random sequences",
+    "status": "PASS",
+    "seconds": 0.3,
+    "notes": {
+      "control": "[data] data of d0 main.tt: model [\"[\\\"\\\",null,2]\",\"[\\\"99\\\",\\\"y\\\",null]\",\"[\\\"k1\\\",\\\"y\\\",null]\"] library [\"[\\\"\\\",null,2]\",\"[\\\"k1\\\",\\\"y\\\",null]\"]",
+      "sequences": 2100,
+      "operations": "{\"statusChecks\":206057,\"edit\":22776,\"save\":5664,\"delbranch\":971,\"branch\":1523,\"peer\":7602,\"resolve\":6348,\"sync\":4997,\"merge\":8745,\"discard\":971,\"resume\":897,\"preview\":2506,\"refused\":374,\"withConflicts\":616,\"resolvedConflicts\":355,\"withViolations\":26}",
+      "extraHotSequences (HOT=1, few keys)": 600,
+      "hotConflicts": 317
+    }
+  },
+  "E2": {
+    "title": "compareRevisions and ws.diff against a full comparison",
+    "status": "FAIL",
+    "seconds": 438.6,
+    "notes": {
+      "control": "table summary differs but is not listed (1 rows)",
+      "counts": "{\"cases\":800,\"comparisons\":3200,\"tables\":4036,\"rows\":9555,\"wsTables\":1758,\"modified\":3150,\"wsCases\":800,\"unavailable\":593,\"wsShadowed\":231,\"added\":388,\"removed\":346,\"renamed\":152,\"wsListsDoltSchemas\":111,\"phantomRows\":29,\"pkChanged\":155,\"positionalUndercount\":2,\"wsCommittedColumnsGoneInWorking\":25,\"wsRowsHideDroppedColumns\":15,\"wsRenamedColumnSkipped\":18}"
+    },
+    "detail": "Error: CHECK FAILED: differences seen, see results/e-issues.md: phantomRows=29, wsListsDoltSchemas=111, positionalUndercount=2\n    at assert (file:///C:/Code/test/test-drive/lib.mjs:44:58)\n    at scenario.timeoutMs [as fn] (file:///C:/Code/test/test-drive/e.mjs:67:3)\n    at async main (file:///C:/Code/test/test-drive/lib.mjs:72:11)\n    at async file:///C:/Code/test/test-drive/e.mjs:84:1"
+  },
+  "E3": {
+    "title": "Calls of several workspaces at the same time equal some serial order",
+    "status": "PASS",
+    "seconds": 2.3,
+    "notes": {
+      "control": "Error: [serial] no serial order explains [{\"op\":\"sync\",\"w\":0,\"force\":false},{\"op\":\"sync\",\"w\":2,\"force\":false}] results UNSAVED_WORK other Instance(s) with uncom",
+      "counts": "{\"seeds\":250,\"batches\":2500,\"calls\":6248,\"retryable\":0,\"nonFirstOrder\":49,\"mergesOk\":2146,\"mergesRefused\":664}"
+    }
+  },
+  "E4": {
+    "title": "status() equals the model after every step of E1",
+    "status": "PASS",
+    "seconds": 0.3,
+    "notes": {
+      "control": "[status] status of w0 d0: model {\"uncommitted\":[],\"unmerged\":0,\"behind\":1,\"sourceDirty\":false,\"ignored\":false,\"missing\":false} library {\"uncommitted\":[],\"unmerg",
+      "statusChecks": 206057
+    }
+  }
+}

@@ -1,0 +1,21 @@
+// C6 parent: writer storm. args: processes rounds
+import { L, tempDir, raw, checkFile, run, same, assert } from "./lib.mjs";
+import { size, out } from "./c-lib.mjs";
+const P = Number(process.argv[2]), R = Number(process.argv[3]), file = `${tempDir("c6")}/s.db`;
+await L.createDatabase(file, { schema: "CREATE TABLE r(id INTEGER PRIMARY KEY, proc INTEGER); CREATE TABLE counter(id INTEGER PRIMARY KEY, n INTEGER); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<64) INSERT INTO counter SELECT i,0 FROM n;" });
+const START = Date.now() + 2500;
+const kids = Array.from({ length: P }, (_, p) => run(new URL("./c-c6w.mjs", import.meta.url).pathname.slice(1), [file, p + 1, R], { timeoutMs: 560_000, env: { START: String(START) } }));
+const res = await Promise.all(kids.map((k) => k.done));
+const seconds = (Date.now() - START) / 1000;
+const stats = res.map((x, i) => { assert(x.code === 0, `writer ${i + 1} code ${x.code} signal ${x.signal} ${x.err.slice(-600)}`); return JSON.parse(x.out.split("RESULT ")[1]); });
+const hard = stats.flatMap((s) => s.hard), done = stats.flatMap((s) => s.done).sort((a, b) => a - b);
+const inMain = raw(file, "SELECT id FROM r ORDER BY id").map((x) => x.id);
+if (process.env.BREAK) done.push(999999);
+const sum = (f) => stats.reduce((a, s) => { for (const [k, v] of Object.entries(s[f])) a[k] = f === "busy" ? (a[k] ?? 0) + v : Math.max(a[k] ?? 0, v); return a; }, {});
+console.log("RESULT " + JSON.stringify({ P, R, merged: done.length, seconds, mergesPerSec: Math.round(done.length / seconds * 10) / 10, busy: sum("busy"), maxAttempts: sum("maxAttempts"), maxCallMs: sum("maxCallMs"), worstRoundMs: Math.max(...stats.map((s) => s.worstRoundMs)), perProcBusy: stats.map((s) => Object.values(s.busy).reduce((a, b) => a + b, 0)), hard: hard.slice(0, 8), nHard: hard.length, fileMb: size(file) }));
+same(inMain.filter((x) => !done.includes(x)).slice(0, 5), [], "rows on main not acknowledged");
+same(done.filter((x) => !inMain.includes(x)).slice(0, 5), [], "acknowledged rows missing");
+same(raw(file, "SELECT sum(n) s FROM counter")[0].s, done.length, "counters");
+same(raw(file, "SELECT count(*) n FROM dolt_log WHERE message LIKE 'Merge %'")[0].n, done.length, "merge commits");
+same(checkFile(file), [], "I1 I2");
+assert(done.length === P * R, `only ${done.length} of ${P * R}`);

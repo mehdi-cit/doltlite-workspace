@@ -1,0 +1,291 @@
+{
+  "D1": {
+    "title": "killed at a random moment (150 kills, two files)",
+    "status": "PASS",
+    "seconds": 296.4,
+    "notes": {
+      "stepMsMedian": {
+        "attach_a": 28,
+        "attach_b": 25,
+        "edit_a": 14,
+        "edit_b": 16,
+        "saveWork": 6,
+        "peer_a": 17,
+        "peer_b": 17,
+        "sync": 144,
+        "mergeBack": 159,
+        "destroy": 47,
+        "compact_a": 29,
+        "compact_b": 33
+      },
+      "kills": 150,
+      "notKilled": 0,
+      "dist": {
+        "inside mergeBack at afterPrepare:b": 15,
+        "inside peer_a": 5,
+        "inside attach_b": 10,
+        "inside mergeBack at afterCommit:a": 8,
+        "inside peer_b": 2,
+        "inside attach_a": 9,
+        "inside compact_a": 7,
+        "inside edit_b": 2,
+        "inside mergeBack at afterPrepare:a": 16,
+        "inside destroy": 11,
+        "inside sync at afterPrepare:a": 6,
+        "inside sync at afterCommit:a": 2,
+        "inside mergeBack": 9,
+        "inside mergeBack at beforeCommit:b": 10,
+        "inside mergeBack at beforeCommit:a": 13,
+        "inside compact_b": 4,
+        "inside mergeBack at afterCommit:b": 3,
+        "inside saveWork": 3,
+        "inside sync at beforeCommit:a": 3,
+        "inside sync": 1,
+        "inside edit_a": 5,
+        "inside sync at beforeCommit:b": 4,
+        "inside sync at afterCommit:b": 2
+      },
+      "partialSeen": 17,
+      "childErrors": [],
+      "violations": []
+    }
+  },
+  "D2": {
+    "title": "recovery as documented after each kill of D1",
+    "status": "PASS",
+    "seconds": 0,
+    "notes": {
+      "actions": {
+        "finish": 102,
+        "redo": 19,
+        "nothing": 11,
+        "discard": 7,
+        "finish-destroy": 11
+      },
+      "freshAttachAfterSANDBOX_MISSING": 19,
+      "orphanTagsMax": 0,
+      "violations": 0
+    }
+  },
+  "D3": {
+    "title": "killed while attaching or ending",
+    "status": "PASS",
+    "seconds": 198.2,
+    "notes": {
+      "kills": 120,
+      "dist": {
+        "inside destroy_discard": 33,
+        "inside attach_b": 34,
+        "inside destroy": 17,
+        "inside attach_a": 16,
+        "inside resume_a": 13,
+        "inside resume_b": 7
+      },
+      "cleanup": {
+        "sandboxesLeft": 176,
+        "sandboxesWithWork": 91,
+        "orphanTags": 1
+      },
+      "violations": [],
+      "childErrors": []
+    }
+  },
+  "D4": {
+    "title": "killed during housekeeping",
+    "status": "PASS",
+    "seconds": 449.6,
+    "notes": {
+      "kills": 120,
+      "dist": {
+        "inside createBranch": 16,
+        "inside createDatabase": 23,
+        "inside compactDatabase": 51,
+        "inside renameBranch": 19,
+        "inside deleteBranch": 10,
+        "inside garbage": 1
+      },
+      "outcomeByStep": {
+        "inside createBranch:before": 4,
+        "inside createDatabase:absent": 22,
+        "inside compactDatabase:before": 51,
+        "inside renameBranch:after": 18,
+        "inside createBranch:after": 12,
+        "inside deleteBranch:before": 2,
+        "inside renameBranch:before": 1,
+        "inside deleteBranch:after": 8,
+        "inside garbage:before": 1,
+        "inside createDatabase:complete": 1
+      },
+      "strayFiles": {
+        "inside createDatabase:n.db.creating-X": 20,
+        "inside compactDatabase:h.db-gc-tmp": 23
+      },
+      "violations": [],
+      "childErrors": [],
+      "gcTmpLeftover": {}
+    }
+  },
+  "D5": {
+    "title": "partial merge: a failure at each point of a three-file merge",
+    "status": "PASS",
+    "seconds": 17.8,
+    "notes": {
+      "cases": {
+        "afterPrepare:a": "Error partial=undefined moved=- refusalOf=other",
+        "afterPrepare:b": "Error partial=undefined moved=- refusalOf=other",
+        "afterPrepare:c": "Error partial=undefined moved=- refusalOf=other",
+        "beforeCommit:a": "WorkspaceOperationError partial=true moved=bc refusalOf=partial",
+        "beforeCommit:b": "WorkspaceOperationError partial=true moved=ac refusalOf=partial",
+        "beforeCommit:c": "WorkspaceOperationError partial=true moved=ab refusalOf=partial",
+        "afterCommit:a": "Error partial=undefined moved=a refusalOf=other",
+        "afterCommit:b": "Error partial=undefined moved=ab refusalOf=other",
+        "afterCommit:c": "Error partial=undefined moved=abc refusalOf=other",
+        "beforeCommit:a+beforeCommit:b": "WorkspaceOperationError partial=true moved=c refusalOf=partial",
+        "beforeCommit:a+beforeCommit:c": "WorkspaceOperationError partial=true moved=b refusalOf=partial",
+        "beforeCommit:b+beforeCommit:c": "WorkspaceOperationError partial=true moved=a refusalOf=partial",
+        "beforeCommit:a+beforeCommit:b+beforeCommit:c": "WorkspaceOperationError partial=false moved=- refusalOf=other"
+      },
+      "realKillsMoved": {
+        "afterPrepare:a": "-",
+        "afterPrepare:b": "-",
+        "afterPrepare:c": "-",
+        "beforeCommit:a": "-",
+        "beforeCommit:b": "a",
+        "beforeCommit:c": "ab",
+        "afterCommit:a": "a",
+        "afterCommit:b": "ab",
+        "afterCommit:c": "abc"
+      },
+      "secondAttempt": {
+        "retry fails again": "WorkspaceOperationError partial=false movedNow=- refusalOf=other; on main: 1,0,0; destroy() -> UNMERGED_WORK",
+        "peer conflicts before retry": "WorkspaceOperationError partial=false movedNow=- refusalOf=conflicts; on main: 1,50,0; destroy() -> UNMERGED_WORK"
+      },
+      "sync": {
+        "afterPrepare:a": "partial=undefined behind=1,1,1",
+        "afterPrepare:b": "partial=undefined behind=1,1,1",
+        "afterPrepare:c": "partial=undefined behind=1,1,1",
+        "beforeCommit:a": "partial=true behind=1,0,0",
+        "beforeCommit:b": "partial=true behind=0,1,0",
+        "beforeCommit:c": "partial=true behind=0,0,1",
+        "afterCommit:a": "partial=undefined behind=0,1,1",
+        "afterCommit:b": "partial=undefined behind=0,0,1",
+        "afterCommit:c": "partial=undefined behind=0,0,0"
+      },
+      "problems": []
+    }
+  },
+  "D6": {
+    "title": "file trouble: read-only, deleted, replaced, folder removed, lock left, copied in use",
+    "status": "PASS",
+    "seconds": 90.1,
+    "notes": {
+      "readonlyBeforeAttach": {
+        "attach a": "ok",
+        "attach readonly b": "Error:ERR_SQLITE_ERROR:false attempt to write a readonly database",
+        "listBranches": "ok 1",
+        "createBranch": "Error:ERR_SQLITE_ERROR:false attempt to write a readonly database",
+        "listDatabases": "ok [[\"a.db\",\"b.db\"],[]]",
+        "compact": "Error:ERR_SQLITE_ERROR:false attempt to write a readonly database",
+        "destroy": "ok",
+        "after": "ok, rows 1"
+      },
+      "readonlyAfterAttach": {
+        "mergeBack with b read-only": "WorkspaceOperationError:: mergeBack failed on \"b\" during prepare: attempt to write a readonly database. Nothing was committed.",
+        "moved": "same,same",
+        "retry after repair": "ok [\"succeeded\",\"succeeded\"]",
+        "destroy": "ok",
+        "after": [
+          "ok, rows 2",
+          "ok, rows 2"
+        ]
+      },
+      "deleteAttached": {
+        "(fs) delete b while attached": "Error:EPERM: EPERM, Permission denied: 'C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-d6-ayEVuO\\data\\b.db'",
+        "status": "ok 2",
+        "query": "ok [{\"n\":2}]",
+        "write": "ok",
+        "saveWork": "ok [\"succeeded\",\"succeeded\"]",
+        "mergeBack": "ok [\"succeeded\",\"succeeded\"]",
+        "destroy": "ok",
+        "folderEnd": ".a.db-lock .b.db-lock a.db b.db"
+      },
+      "renameAttached": {
+        "(fs) rename b while attached": "Error:EBUSY: EBUSY: resource busy or locked, rename 'C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-d6-pkMU2h\\data\\b.db' -> 'C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-d6-pkMU2h\\data\\b.db.m",
+        "(fs) rename folder while attached": "Error:EPERM: EPERM: operation not permitted, rename 'C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-d6-pkMU2h\\data' -> 'C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-d6-pkMU2h\\data2'",
+        "status": "ok 2",
+        "query": "ok [{\"n\":2}]",
+        "write": "ok",
+        "saveWork": "ok [\"succeeded\",\"succeeded\"]",
+        "mergeBack": "ok [\"succeeded\",\"succeeded\"]",
+        "destroy": "ok"
+      },
+      "replaceAttachedWithOtherDatabase": {
+        "(fs) overwrite b": "ok",
+        "status": "Error:ERR_SQLITE_ERROR:false disk I/O error",
+        "query": "ok [{\"n\":2}]",
+        "write": "ok",
+        "saveWork": "WorkspaceOperationError:::partial saveWork failed on 1 of 2 instance(s). The others were saved. Calling saveWork again is safe.",
+        "mergeBack": "Error:ERR_SQLITE_ERROR:false database disk image is malformed",
+        "destroy": "WorkspaceOperationError:::partial 1 of 2 sandbox branch(es) could not be deleted. Call destroy again to retry.",
+        "after": "unreadable: database disk image is malformed"
+      },
+      "replaceAttachedWithText": {
+        "(fs) overwrite b with text": "ok",
+        "status": "Error:ERR_SQLITE_ERROR:false disk I/O error",
+        "query": "ok [{\"n\":2}]",
+        "write": "ok",
+        "saveWork": "WorkspaceOperationError:::partial saveWork failed on 1 of 2 instance(s). The others were saved. Calling saveWork again is safe.",
+        "mergeBack": "Error:ERR_SQLITE_ERROR:false database disk image is malformed",
+        "destroy": "WorkspaceOperationError:::partial 1 of 2 sandbox branch(es) could not be deleted. Call destroy again to retry.",
+        "textUntouched": false
+      },
+      "truncateAttached": {
+        "(fs) truncate b to 0": "ok",
+        "status": "Error:ERR_SQLITE_ERROR:false disk I/O error",
+        "query": "ok [{\"n\":2}]",
+        "write": "ok",
+        "saveWork": "WorkspaceOperationError:::partial saveWork failed on 1 of 2 instance(s). The others were saved. Calling saveWork again is safe.",
+        "mergeBack": "Error:ERR_SQLITE_ERROR:false database disk image is malformed",
+        "destroy": "WorkspaceOperationError:::partial 1 of 2 sandbox branch(es) could not be deleted. Call destroy again to retry.",
+        "sizeAfter": 7837
+      },
+      "removedAfterClose": {
+        "destroy discard after b is gone": "ok",
+        "resume": "LibraryError:FILE_NOT_FOUND:false The database file \"b.db\" does not exist. The library only creates a database when you call createDatabase.",
+        "attach": "LibraryError:FILE_NOT_FOUND:false The database file \"b.db\" does not exist. The library only creates a database when you call createDatabase.",
+        "listSandboxes": "LibraryError:FILE_NOT_FOUND:false The database file \"b.db\" does not exist. The library only creates a database when you call createDatabase.",
+        "listBranches": "LibraryError:FILE_NOT_FOUND:false The database file \"b.db\" does not exist. The library only creates a database when you call createDatabase.",
+        "compact": "LibraryError:FILE_NOT_FOUND:false The database file \"b.db\" does not exist. The library only creates a database when you call createDatabase.",
+        "findSandbox": "ok [false,\"FILE_NOT_FOUND\"]"
+      },
+      "folderRemoved": {
+        "destroy discard": "ok",
+        "attach": "LibraryError:FILE_NOT_FOUND:false The database file \"a.db\" does not exist. The library only creates a database when you call createDatabase.",
+        "createDatabase": "LibraryError:INVALID_ARGUMENT:false The folder of \"a.db\" does not exist. The library does not create folders.",
+        "listDatabases": "LibraryError:FOLDER_NOT_FOUND:false The folder \"data\" does not exist."
+      },
+      "leftoverLock": {
+        "garbage: attach": "ok",
+        "garbage: merge": "ok [\"succeeded\",\"succeeded\"]",
+        "garbage: destroy": "ok",
+        "empty: attach": "ok",
+        "empty: merge": "ok [\"succeeded\",\"succeeded\"]",
+        "empty: destroy": "ok",
+        "deleted: attach": "ok",
+        "deleted: merge": "ok [\"succeeded\",\"succeeded\"]",
+        "deleted: destroy": "ok",
+        "read-only: attach": "Error:ERR_SQLITE_ERROR:false disk I/O error",
+        "lock is a folder: attach": "Error:ERR_SQLITE_ERROR:false unable to open database file",
+        "lock is a folder: listDatabases": "ok [[\"a.db\",\"b.db\"],[]]",
+        "after": "ok, rows 4"
+      },
+      "copyInUse": {
+        "copiesWhileWriting": {
+          "ok, rows 1": 40
+        },
+        "copyAfterClose": "ok, rows 1"
+      },
+      "problems": []
+    }
+  }
+}

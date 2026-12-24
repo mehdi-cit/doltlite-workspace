@@ -7,6 +7,14 @@ export function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
+/**
+ * DoltLite's table functions dolt_diff_stat and dolt_diff_summary hide the row diff of tables called "stat" and "summary". Reading that
+ * row diff anyway gives wrong rows, and once the function was used on the connection it crashes the process (driver defect).
+ */
+export function hasNoRowDiff(table: string): boolean {
+  return ["stat", "summary"].includes(table.toLowerCase());
+}
+
 const COMMIT_HASH = /^[0-9a-f]{40}$/;
 
 /** True for a 40-character lowercase hex string (a commit hash). */

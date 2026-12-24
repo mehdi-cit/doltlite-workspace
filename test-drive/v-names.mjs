@@ -1,0 +1,5 @@
+// Verification of h-7: sandbox names in the previous version (0dc69be) and the current one, same inputs.
+import path from "node:path"; import { L, tempDir } from "./lib.mjs"; const Old = await import("./.work/old/dist/index.js");
+const names = ["ws-a", "ws-[x]", "ws-a?b", "ws-a b", "ws-a\tb", "ws-a..b", "ws-a\\b", "ws-a:b", "ws-a~1", "ws-a^b", "ws-a*b", "ws-a.lock", "ws-a/", "ws-é", "ws-a@{b", "ws-a//b", "ws-a."];
+const t = async (X, n) => { const f = path.join(tempDir(), "a.db"); await X.createDatabase(f, { schema: "CREATE TABLE t(id INTEGER PRIMARY KEY)" }); try { const ws = new X.Workspace({ defaultSourceBranch: "main", sandboxBranchName: n }); await ws.attachInstance("a", f); await ws.executeInstance("a", "INSERT INTO t VALUES (1)"); await ws.saveWork("x"); await ws.mergeBack(); await ws.destroy(); return "ok"; } catch (e) { return `${e.code ?? e.name}: ${e.message.slice(0, 60)}`; } };
+for (const n of names) { const o = await t(Old, n), c = await t(L, n); console.log(o === c ? "same     " : "DIFFERENT", JSON.stringify(n), "| old:", o, "| new:", c); }

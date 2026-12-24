@@ -1,0 +1,378 @@
+{
+  "I1": {
+    "title": "Fresh install: ESM, CommonJS and strict TypeScript",
+    "status": "PASS",
+    "seconds": 23,
+    "notes": {
+      "tarball": {
+        "entries": 113,
+        "topLevel": [
+          "GUIDE.md",
+          "README.md",
+          "dist",
+          "package.json"
+        ]
+      },
+      "npm-install-output-lines": {
+        "warnings": []
+      },
+      "dist-identical-files": 110,
+      "esm-output": "{\"file\":\"shop.db\",\"outcomes\":[\"succeeded\"],\"rows\":[{\"id\":1,\"name\":\"hammer\"}],\"branches\":[\"main\"],\"guide\":\"string\"}",
+      "cjs-output": "{\"missing\":[],\"mappersMissing\":[],\"sameAsImport\":true}",
+      "control": "ESM comparison with name 'nail' instead of 'hammer': CHECK FAILED: control",
+      "tsc-main": "no output (exit 0)",
+      "control-bad-ts-errors": [
+        "src/bad.ts(3,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+        "src/bad.ts(4,27): error TS2353: Object literal may only specify known properties, and 'noSuchOption' does not exist in type 'WorkspaceOptions'."
+      ]
+    }
+  },
+  "I2": {
+    "title": "Every runnable code sample of README.md and MINI-GUIDE.md",
+    "status": "PASS",
+    "seconds": 3.5,
+    "notes": {
+      "mini-A": {
+        "exit": 0,
+        "signal": null,
+        "samples": 14,
+        "bridgeChecks": 7,
+        "fixture": "C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-i2-mini-a-XtEg5t"
+      },
+      "mini-B": {
+        "exit": 0,
+        "signal": null,
+        "samples": 14,
+        "bridgeChecks": 7,
+        "fixture": "C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-i2-mini-b-dwc0RM"
+      },
+      "mini-restart": {
+        "exit": 0,
+        "signal": null,
+        "samples": 4,
+        "bridgeChecks": 5,
+        "fixture": "C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-i2-mini-c-u0EyuY"
+      },
+      "mini-docs": {
+        "exit": 0,
+        "signal": null,
+        "samples": 5,
+        "bridgeChecks": 2,
+        "fixture": "C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-i2-mini-d-rahCUR"
+      },
+      "readme-1": {
+        "exit": 0,
+        "signal": null,
+        "samples": 1,
+        "bridgeChecks": 0,
+        "fixture": "C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-i2-readme-1-SNI55a"
+      },
+      "readme-2": {
+        "exit": 0,
+        "signal": null,
+        "samples": 1,
+        "bridgeChecks": 0,
+        "fixture": "C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-i2-readme-2-T1R2Ly"
+      },
+      "readme-2-second-run": {
+        "exit": 1,
+        "refusedWithFileExists": true
+      },
+      "readme-3": {
+        "exit": 0,
+        "signal": null,
+        "samples": 1,
+        "bridgeChecks": 1,
+        "fixture": "C:\\Users\\user\\AppData\\Local\\Temp\\dwtd-i2-readme-3-COWzmf"
+      },
+      "control": "README 1 with price 1600 instead of 1699: CHECK FAILED: control",
+      "control-2": "README 1 invoice status open instead of draft: CHECK FAILED: control",
+      "done": "all chains ran; see the per-chain notes"
+    }
+  },
+  "I2b": {
+    "title": "Mapper samples 18 to 23 of MINI-GUIDE",
+    "status": "PASS",
+    "seconds": 2.4,
+    "notes": {
+      "results": {
+        "as-written": {
+          "exit": 0,
+          "samples": [
+            "MINI-GUIDE-01",
+            "MINI-GUIDE-02",
+            "MINI-GUIDE-03",
+            "MINI-GUIDE-19",
+            "MINI-GUIDE-18",
+            "MINI-GUIDE-21",
+            "MINI-GUIDE-23"
+          ],
+          "checks": 3,
+          "error": null
+        },
+        "fixed": {
+          "exit": 0,
+          "samples": [
+            "MINI-GUIDE-01",
+            "MINI-GUIDE-02",
+            "MINI-GUIDE-03",
+            "MINI-GUIDE-19",
+            "MINI-GUIDE-18",
+            "MINI-GUIDE-21",
+            "MINI-GUIDE-23"
+          ],
+          "checks": 3,
+          "error": null
+        }
+      }
+    }
+  },
+  "I3": {
+    "title": "An HTTP server with one workspace per request, 30 clients, 2,000 requests, some aborted",
+    "status": "PASS",
+    "seconds": 314.9,
+    "notes": {
+      "load": {
+        "requests": 2000,
+        "loadSeconds": 314.5,
+        "counts": {
+          "201": 1815,
+          "aborted": 185
+        },
+        "serverInflightAfter": 0,
+        "served": 1998,
+        "health": {
+          "n": 4423,
+          "bad": 0,
+          "max": 298.94330000001355
+        }
+      },
+      "main": {
+        "rows": 1998,
+        "abortedButLanded": 183,
+        "abortedNotLanded": 2
+      },
+      "control": "expected one more row than the server wrote: CHECK FAILED: control"
+    }
+  },
+  "I4": {
+    "title": "Worker threads: four writers and one heavy import on one file, the main thread keeps serving",
+    "status": "PASS",
+    "seconds": 38.7,
+    "notes": {
+      "workers": [
+        {
+          "id": 0,
+          "merges": 25,
+          "retries": 0
+        },
+        {
+          "id": 1,
+          "merges": 25,
+          "retries": 0
+        },
+        {
+          "id": 2,
+          "merges": 25,
+          "retries": 0
+        },
+        {
+          "id": 3,
+          "merges": 25,
+          "retries": 0
+        },
+        {
+          "id": 4,
+          "merges": 1,
+          "retries": 0
+        }
+      ],
+      "main-thread": {
+        "eventLoopMaxMs": 101,
+        "eventLoopP99Ms": 54,
+        "reads": {
+          "n": 1093,
+          "bad": 0,
+          "max": 100.681700000001
+        }
+      },
+      "control": "expected 30,001 rows: CHECK FAILED: control"
+    }
+  },
+  "I5": {
+    "title": "A file from an older version (commit 0dc69be), continued by the current build and the other way round",
+    "status": "FAIL",
+    "seconds": 6.6,
+    "notes": {
+      "old-seed partial error": {
+        "name": "WorkspaceOperationError",
+        "code": null,
+        "partial": true,
+        "outcomes": [
+          [
+            "products",
+            "succeeded"
+          ],
+          [
+            "orders",
+            "failed"
+          ]
+        ],
+        "message": "mergeBack committed 1 instance(s) and failed on 1. Running it again finishes the rest."
+      },
+      "delete a branch while an old sandbox exists": {
+        "name": "LibraryError",
+        "code": "BRANCH_IN_USE",
+        "partial": null,
+        "outcomes": null,
+        "message": "The branch \"tmp1\" cannot be deleted: 2 sandbox(es) do not record which branch they were made from (ws-old00001, ws-old00002), and it may be this one. End them, "
+      },
+      "resume ws-old00001 with the current build": {
+        "resumedPrice": [
+          {
+            "price_cents": 111
+          }
+        ],
+        "resumedOrders": [
+          {
+            "id": 1
+          },
+          {
+            "id": 2
+          }
+        ],
+        "tagsAfterResume": [
+          {
+            "tag_name": "doltlite-workspace/source/ws-old00001"
+          }
+        ],
+        "deleteAfterResume": {
+          "name": "LibraryError",
+          "code": "BRANCH_IN_USE",
+          "partial": null,
+          "outcomes": null,
+          "message": "The branch \"tmp1\" cannot be deleted: 1 sandbox(es) do not record which branch they were made from (ws-old00002), and it may be this one. End them, or attach the"
+        },
+        "merge": [
+          [
+            "products",
+            "succeeded"
+          ],
+          [
+            "orders",
+            "succeeded"
+          ]
+        ]
+      },
+      "control": "expected 112: CHECK FAILED: control",
+      "finish sandbox B (partial) with the current build": {
+        "before": {
+          "product9": 1,
+          "order9": 0
+        },
+        "mergeFinish": [
+          [
+            "products",
+            "skipped"
+          ],
+          [
+            "orders",
+            "succeeded"
+          ]
+        ]
+      },
+      "delete tmp1 after both old sandboxes are resumed": "deleted",
+      "the old build finishes a sandbox made by the current build": {
+        "mergeOld": [
+          [
+            "products",
+            "succeeded"
+          ]
+        ]
+      },
+      "source tags left at the end": [
+        {
+          "tag_name": "doltlite-workspace/source/ws-new00001"
+        }
+      ],
+      "main read by the old build": {
+        "products": [
+          {
+            "id": 1,
+            "name": "hammer",
+            "price_cents": 111
+          },
+          {
+            "id": 2,
+            "name": "saw",
+            "price_cents": 1200
+          },
+          {
+            "id": 3,
+            "name": "drill",
+            "price_cents": 4000
+          },
+          {
+            "id": 9,
+            "name": "level",
+            "price_cents": 1599
+          },
+          {
+            "id": 10,
+            "name": "spirit level",
+            "price_cents": 1199
+          }
+        ],
+        "orders": [
+          {
+            "id": 1,
+            "status": "open"
+          },
+          {
+            "id": 2,
+            "status": "open"
+          },
+          {
+            "id": 9,
+            "status": "open"
+          }
+        ],
+        "ok": true
+      },
+      "rules I1 and I2 on both files": [
+        "tag left: doltlite-workspace/source/ws-new00001"
+      ]
+    },
+    "detail": "Error: tag left by the old build's destroy: [{\"tag_name\":\"doltlite-workspace/source/ws-new00001\"}]\n    at scenario.timeoutMs [as fn] (file:///C:/Code/test/test-drive/i.mjs:436:29)\n    at main (file:///C:/Code/test/test-drive/lib.mjs:72:33)"
+  },
+  "I6": {
+    "title": "Another driver version installed next to the library",
+    "status": "FAIL",
+    "seconds": 31.7,
+    "notes": {
+      "A: npm install with doltlite 0.51.17 (default)": {
+        "exit": 1,
+        "lines": "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\nnpm error\nnpm error While resolving: a-default@1.0.0\nnpm error Found: @dolthub/doltlite@0.51.17\nnpm error node_modules/@dolthub/doltlite"
+      },
+      "control": "expected npm exit 0 instead of 1: CHECK FAILED: control",
+      "B and C: legacy install, first use": {
+        "b-0.51.17": {
+          "exit": 0,
+          "out": "{\"outcomes\":[\"succeeded\"],\"rows\":[{\"id\":1,\"name\":\"hammer\"}]}",
+          "warnings": []
+        },
+        "c-0.51.14": {
+          "exit": 0,
+          "out": "{\"outcomes\":[\"succeeded\"],\"rows\":[{\"id\":1,\"name\":\"hammer\"}]}",
+          "warnings": []
+        },
+        "d-0.50.18": {
+          "exit": 0,
+          "out": "{\"error\":{\"name\":\"LibraryError\",\"code\":\"UNSUPPORTED_DRIVER\",\"message\":\"The installed @dolthub/doltlite (DoltLite doltlite-amalgamation) does not behave the way the execution guard needs, so doltlite-workspace refuses to start: \\\"DELETE FROM dolt_nonlocal_tables\\\": EXPLAIN failed (prepare: no such table: dolt_nonlocal_tables). The guard was verified with @dolthub/doltlite\"}}",
+          "warnings": []
+        }
+      }
+    },
+    "detail": "Error: d-0.50.18: refusal does not name the version to install: The installed @dolthub/doltlite (DoltLite doltlite-amalgamation) does not behave the way the execution guard needs, so doltlite-workspace refuses to start: \"DELETE FROM dolt_nonlocal_tables\": EXPLAIN failed (prepare: no such table: dolt_nonlocal_tables). The guard was verified with @dolthub/doltlite\n    at scenario.timeoutMs [as fn] (file:///C:/Code/test/test-drive/i.mjs:495:62)\n    at main (file:///C:/Code/test/test-drive/lib.mjs:72:33)"
+  }
+}

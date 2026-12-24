@@ -1,0 +1,178 @@
+{
+  "A1": {
+    "title": "Parallel agents, separate rows",
+    "status": "PASS",
+    "seconds": 40.9,
+    "notes": {
+      "rows": 1600,
+      "mergeAttempts": 8,
+      "control": "one expected row broken -> CHECK FAILED: main equals the union"
+    }
+  },
+  "A2": {
+    "title": "Parallel agents in separate processes, same rows",
+    "status": "PASS",
+    "seconds": 75,
+    "notes": {
+      "rule": {
+        "merges": 90,
+        "conflicts": 107,
+        "refusedAgain": 38,
+        "gaveUp": 0,
+        "wrongRows": 0,
+        "errors": []
+      },
+      "control": "one logged value falsified -> CHECK FAILED: replay",
+      "counter": {
+        "merges": 90,
+        "conflicts": 116,
+        "refusedAgain": 48,
+        "gaveUp": 0,
+        "wrongRows": 0,
+        "errors": []
+      }
+    }
+  },
+  "A3": {
+    "title": "Money never appears or disappears",
+    "status": "PASS",
+    "seconds": 86.3,
+    "notes": {
+      "money": {
+        "transfers": 150,
+        "commitsChecked": 151,
+        "conflicts": 32,
+        "ruleRefusals": 0,
+        "gaveUp": 0,
+        "violations": 0,
+        "example": [],
+        "errors": []
+      },
+      "control": "a unit of money created on main -> CHECK FAILED: history",
+      "money-notx": {
+        "transfers": 150,
+        "commitsChecked": 151,
+        "conflicts": 19,
+        "ruleRefusals": 6,
+        "gaveUp": 0,
+        "violations": 0,
+        "example": [],
+        "errors": []
+      },
+      "remark": "money-notx (no per-transfer token on the account row) is informative: equal new balances are a clean merge by design (GUIDE 6)"
+    }
+  },
+  "A4": {
+    "title": "Agents across three databases",
+    "status": "PASS",
+    "seconds": 61,
+    "notes": {
+      "merged": 90,
+      "refused": 10,
+      "refusals": {
+        "rules": 10,
+        "conflicts": 0,
+        "retry": 0
+      },
+      "control": "a broken reference planted -> CHECK FAILED: rule"
+    }
+  },
+  "A5": {
+    "title": "The agent that falls behind",
+    "status": "PASS",
+    "seconds": 8.5,
+    "notes": {
+      "conflictsPerSync": [
+        2,
+        2,
+        3,
+        1
+      ],
+      "control": "one expected cell broken -> CHECK FAILED: main"
+    }
+  },
+  "A6": {
+    "title": "One agent changes the schema",
+    "status": "PASS",
+    "seconds": 15,
+    "notes": {
+      "compatibleOrders": 24,
+      "drop b vs edit of b (drop first)": "schema",
+      "drop b vs edit of b (edit first)": "schema",
+      "drop b vs edit of b recovery": "re-adding the column merged: [{\"id\":5,\"a\":\"a\",\"c\":\"c\",\"d\":\"d\",\"b\":\"B5\"}]",
+      "drop b vs edits and insert in other columns (drop first)": "merged",
+      "drop b vs edits and insert in other columns (edit first)": "merged",
+      "drop b vs insert with a new b value (drop first)": "merged",
+      "drop b vs insert with a new b value (edit first)": "merged",
+      "drop b vs delete of a row (drop first)": "merged",
+      "drop b vs delete of a row (edit first)": "merged",
+      "control": "expected rows with id 3 still present -> CHECK FAILED: rows",
+      "problems": []
+    }
+  },
+  "A7": {
+    "title": "An agent gives up or misbehaves",
+    "status": "PASS",
+    "seconds": 6.5,
+    "notes": {
+      "remark": "one multi-statement call 'PRAGMA foreign_keys=OFF; INSERT ...' stores a dangling row in the sandbox",
+      "danglingMerge": "constraints",
+      "goodMerges": 24,
+      "forbiddenTried": 21,
+      "failingStatements": 600,
+      "accepted": [],
+      "control": "a garbage value expected on main -> CHECK FAILED: only the good agents' work"
+    }
+  },
+  "A8": {
+    "title": "Hand-over between agents",
+    "status": "PASS",
+    "seconds": 214.3,
+    "notes": {
+      "controlDoubleHold": "one acknowledged row removed from main -> CHECK FAILED: rows equal acknowledged writes",
+      "doubleHold": [
+        {
+          "acked": 200,
+          "rows": 200,
+          "counter": 200,
+          "errors": []
+        },
+        {
+          "acked": 200,
+          "rows": 200,
+          "counter": 200,
+          "errors": []
+        },
+        {
+          "acked": 200,
+          "rows": 200,
+          "counter": 200,
+          "errors": []
+        },
+        {
+          "acked": 200,
+          "rows": 200,
+          "counter": 200,
+          "errors": []
+        },
+        {
+          "acked": 200,
+          "rows": 200,
+          "counter": 200,
+          "errors": []
+        }
+      ],
+      "destroyWhileWriting": {
+        "iterations": 30,
+        "acknowledged": 37367,
+        "iterationsWithLoss": 0,
+        "examples": [],
+        "writerErrors": [
+          "none",
+          "cannot write: branch 'ws-race' no longer exists"
+        ]
+      },
+      "control": "destroy({ discard: true }) under a writer -> CHECK FAILED: acknowledged rows missing"
+    }
+  }
+}

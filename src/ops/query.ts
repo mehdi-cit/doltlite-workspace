@@ -1,6 +1,8 @@
 // query and execute (spec 6.1, D9, D13, D26, D31, D34)
 import { LibraryError, annotateError } from "../errors.js";
+import { breathe } from "../internal/breathe.js";
 import { Conn } from "../internal/connection.js";
+import { checkOptionNames } from "../internal/options.js";
 import { integerToResult, normalizeRow } from "../internal/json.js";
 import { mutexFor } from "../internal/registry.js";
 import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
@@ -141,6 +143,7 @@ export async function runExecuteBatch(inst: DoltLiteInstance, statements: readon
     if (!Array.isArray(statements)) throw new LibraryError("INVALID_ARGUMENT", "executeBatch takes an array of { sql, params? }.");
     const jobs = statements.map((s, i) => {
       if (typeof s !== "object" || s === null) throw new LibraryError("INVALID_ARGUMENT", `statements[${i}] must be an object { sql, params? }.`);
+      checkOptionNames(s, ["sql", "params"], `statements[${i}]`);
       try {
         return { text: startOf(s.sql), params: checkParams(s.params) };
       } catch (e) {
@@ -158,6 +161,7 @@ export async function runExecuteBatch(inst: DoltLiteInstance, statements: readon
         try {
           const before = Number(await conn.scalar("SELECT total_changes()"));
           for (const [i, job] of jobs.entries()) {
+            await breathe();
             const prepared = conn.prepareCaller(job.text);
             if (!isOnlyTrivia(prepared.remainder)) {
               throw new LibraryError("INVALID_ARGUMENT", `statements[${i}] holds more than one statement; give each statement its own entry.`, inst.id);
@@ -228,6 +232,7 @@ async function executeMany(inst: DoltLiteInstance, conn: Conn, first: ReturnType
     const before = Number(await conn.scalar("SELECT total_changes()"));
     let current = first;
     for (;;) {
+      await breathe();
       current.stmt.run();
       const rest = current.remainder;
       if (isOnlyTrivia(rest)) break;

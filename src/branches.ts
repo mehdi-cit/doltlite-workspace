@@ -6,6 +6,7 @@ import type { Conn } from "./internal/connection.js";
 import { changeFile, damagedFile, readFile } from "./internal/file-access.js";
 import { DEFAULT_SANDBOX_PREFIX, branchNameViolation, validatePrefix } from "./internal/naming.js";
 import { forgetSandboxSource, readSandboxSources } from "./internal/sandbox-source.js";
+import { checkOptionNames } from "./internal/options.js";
 import { isCommitHash } from "./internal/sql.js";
 
 export interface BranchOptions {
@@ -64,10 +65,6 @@ async function checkThenForgetStaleRecord<T>(conn: Conn, name: string, check: ()
   conn.rollback();
   await conn.beginImmediate();
   return check();
-}
-
-function checkOptions(options: unknown): void {
-  if (typeof options !== "object" || options === null) throw new LibraryError("INVALID_ARGUMENT", "options must be an object.");
 }
 
 /** DoltLite sets no limit itself; a longer name is a mistake or an attack, not a branch. */
@@ -130,7 +127,7 @@ export async function resolveRevision(conn: Conn, state: BranchState, revision: 
 
 /** The ordinary branches of one file, sorted by name. No sandbox is listed. Changes nothing and works while a workspace has the file attached. */
 export async function listBranches(filePath: string, options: BranchOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<BranchInfo[]> {
-  checkOptions(options);
+  checkOptionNames(options, ["prefix"]);
   return readFile(filePath, adapter, async (conn, canonical) => {
     const state = await readBranchState(conn, canonical, options);
     return state.all.filter((b) => !state.isSandbox(b.name));
@@ -139,7 +136,9 @@ export async function listBranches(filePath: string, options: BranchOptions = {}
 
 /** Create an ordinary branch at the latest commit of another one, or at any commit. Uncommitted changes of `from` are not copied. */
 export async function createBranch(filePath: string, name: string, options: CreateBranchOptions, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<BranchInfo> {
-  checkOptions(options);
+  if (options === undefined) throw new LibraryError("INVALID_ARGUMENT", "createBranch needs options with from.");
+  checkOptionNames(options, ["from", "prefix"]);
+  if (typeof name !== "string") throw new LibraryError("INVALID_ARGUMENT", "A branch name must be a string.");
   return changeFile(filePath, adapter, async (conn, canonical) => {
     const start = await checkThenForgetStaleRecord(conn, name, async () => {
       const state = await readBranchState(conn, canonical, options);
@@ -154,7 +153,8 @@ export async function createBranch(filePath: string, name: string, options: Crea
 
 /** Rename an ordinary branch. Its commits, data and uncommitted changes stay. Refused while sandboxes made from it exist. */
 export async function renameBranch(filePath: string, name: string, newName: string, options: BranchOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<BranchInfo> {
-  checkOptions(options);
+  checkOptionNames(options, ["prefix"]);
+  if (typeof newName !== "string") throw new LibraryError("INVALID_ARGUMENT", "A branch name must be a string.");
   return changeFile(filePath, adapter, async (conn, canonical) => {
     await checkThenForgetStaleRecord(conn, newName, async () => {
       const state = await readBranchState(conn, canonical, options);
@@ -171,7 +171,7 @@ export async function renameBranch(filePath: string, name: string, newName: stri
  * unless `force` is true. Always refused while sandboxes made from it exist, and for the default branch.
  */
 export async function deleteBranch(filePath: string, name: string, options: DeleteBranchOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<void> {
-  checkOptions(options);
+  checkOptionNames(options, ["force", "prefix"]);
   await changeFile(filePath, adapter, async (conn, canonical) => {
     const state = await readBranchState(conn, canonical, options);
     const branch = changeableBranch(state, name, "deleted");

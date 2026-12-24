@@ -29,6 +29,12 @@ async function writeJob<T>(inst: DoltLiteInstance, job: (conn: ReturnType<DoltLi
   }
 }
 
+/** Anything but a string would be bound as another kind of value, or as named parameters. */
+function text(value: unknown, what: string): string {
+  if (typeof value !== "string") throw new LibraryError("INVALID_ARGUMENT", `${what} must be a string.`);
+  return value;
+}
+
 export async function currentBranch(inst: DoltLiteInstance): Promise<string> {
   try {
     const conn = inst.connection();
@@ -39,6 +45,8 @@ export async function currentBranch(inst: DoltLiteInstance): Promise<string> {
 }
 
 export async function branch(inst: DoltLiteInstance, name: string, startPoint?: string): Promise<void> {
+  text(name, "The branch name");
+  if (startPoint !== undefined) text(startPoint, "The start point");
   await writeJob(inst, async (conn) => {
     if (startPoint === undefined) await conn.scalar("SELECT dolt_branch(?)", [name]);
     else await conn.scalar("SELECT dolt_branch(?, ?)", [name, startPoint]);
@@ -50,6 +58,7 @@ export async function checkout(inst: DoltLiteInstance, branchName: string): Prom
   if (inst.state.owner !== undefined) {
     throw new LibraryError("NOT_ALLOWED_IN_WORKSPACE", "checkout is not allowed on a workspace-owned instance: its connection must stay on the sandbox branch.", inst.id);
   }
+  text(branchName, "The branch name");
   try {
     const conn = inst.connection();
     await conn.enqueue(() => conn.scalar("SELECT dolt_connect_branch(?)", [branchName]));
@@ -60,13 +69,15 @@ export async function checkout(inst: DoltLiteInstance, branchName: string): Prom
 
 /** No argument stages everything (`-A`, D34). */
 export async function add(inst: DoltLiteInstance, pathspec?: string): Promise<void> {
+  if (pathspec !== undefined) text(pathspec, "The path");
   await writeJob(inst, async (conn) => {
     await conn.scalar("SELECT dolt_add(?)", [pathspec ?? "-A"]);
   });
 }
 
 /** Returns the raw scalar of dolt_commit as a string: the hash, or a status string (D24). */
-export function commit(inst: DoltLiteInstance, message: string): Promise<string> {
+export async function commit(inst: DoltLiteInstance, message: string): Promise<string> {
+  text(message, "The commit message");
   return writeJob(inst, async (conn) => String(await conn.scalar("SELECT dolt_commit('-m', ?)", [message])));
 }
 
@@ -88,6 +99,7 @@ export async function merge(inst: DoltLiteInstance, branchName: string): Promise
   if (inst.state.owner !== undefined) {
     throw new LibraryError("NOT_ALLOWED_IN_WORKSPACE", "merge is not allowed on a workspace-owned instance. Use syncFromSource and mergeBack.", inst.id);
   }
+  text(branchName, "The branch name");
   return writeJob(inst, async (conn) => {
     const base = { instanceId: inst.id, sourceBranch: branchName, sandboxBranch: String(await conn.scalar("SELECT active_branch()")), sourceDirty: false };
     await conn.beginImmediate();

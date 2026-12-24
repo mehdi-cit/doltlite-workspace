@@ -1,0 +1,7 @@
+FAIL D4 killed during housekeeping (465.2 s) {"kills":120,"dist":{"inside createBranch":16,"inside createDatabase":23,"inside compactDatabase":52,"inside renameBranch":18,"inside deleteBranch":11},"outcomeByStep":{"inside createBranch:after":13,"inside createDatabase:absent":19,"inside compactDatabase:before":52,"inside createBranch:before":3,"inside renameBranch:after":17,"inside createDatabase:complete":4,"inside deleteBranch:before":3,"inside renameBranch:before":1,"inside deleteBranch:after":8},"strayFiles":{"inside createDatabase:n.db.creating-X":19,"inside compactDatabase:h.db-gc-tmp":18},"violations":[],"childErrors":[],"gcTmpLeftover":{"GC-TMP problem: h.db-gc-tmp":17,"GC-TMP listDatabases shows h.db-gc-tmp as healthy":1}}
+Error: CHECK FAILED: 0 other violations, 0 child errors, 0 crashes, compaction leftover shown by listDatabases {"GC-TMP problem: h.db-gc-tmp":17,"GC-TMP listDatabases shows h.db-gc-tmp as healthy":1}
+    at assert (file:///C:/Code/test/test-drive/lib.mjs:44:58)
+    at scenario.timeoutMs [as fn] (file:///C:/Code/test/test-drive/d-rest.mjs:62:5)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async main (file:///C:/Code/test/test-drive/lib.mjs:72:11)
+    at async file:///C:/Code/test/test-drive/d.mjs:131:3

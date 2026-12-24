@@ -1,5 +1,6 @@
 // syncFromSource and previewSync: configure the merge engine (spec 6.4, D18). The merge runs on the sandbox connection.
-import { LibraryError } from "../errors.js";
+import { checkOptionNames } from "../internal/options.js";
+import { assertConflictRecords } from "./conflict-records.js";
 import type { FailureHook } from "../internal/test-hooks.js";
 import type { DoltLiteInstance } from "../instance.js";
 import type { InstanceOutcome, MergePreview, SyncOptions } from "../types.js";
@@ -11,10 +12,11 @@ import { previewSettings, type PreviewOptions } from "./merge-back.js";
  * the sandbox is "ours", the source is "theirs", and `force` keeps the sandbox's work. Only the sandbox changes.
  */
 export async function syncFromSource(instances: DoltLiteInstance[], options: SyncOptions | undefined, hook?: FailureHook): Promise<InstanceOutcome[]> {
-  if (options !== undefined && (typeof options !== "object" || options === null)) throw new LibraryError("INVALID_ARGUMENT", "options must be an object.");
+  checkOptionNames(options, ["force", "resolutions", "conflicts"]);
+  if (options?.conflicts !== undefined) assertConflictRecords(options.conflicts);
   const { outcomes } = await runMerge(instances, {
     operation: "syncFromSource", direction: "sync", preview: false, force: options?.force === true, resolutions: options?.resolutions,
-    includeRows: false, rowLimit: 0, hook
+    includeRows: false, rowLimit: 0, hook, known: options?.conflicts
   });
   return outcomes;
 }

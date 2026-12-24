@@ -152,6 +152,7 @@ The developer's own branch and file calls raise the following codes. You never s
   renamed or deleted.
 - REVISION_MISSING: there is no such branch or commit.
 - SANDBOX_NOT_ALLOWED: a sandbox was given where only an ordinary branch is accepted.
+- PROCESS_CRASHED: the separate process that ran the developer's database job ended during it.
 Several failures at once arrive as a WorkspaceOperationError with operation, outcomes (one
 per instance: succeeded, failed or skipped) and, for merges, the reports.
 

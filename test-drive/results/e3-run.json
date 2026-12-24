@@ -1,0 +1,12 @@
+{
+ "stats": {
+  "seeds": 250,
+  "batches": 2500,
+  "calls": 6248,
+  "retryable": 0,
+  "nonFirstOrder": 49,
+  "mergesOk": 2146,
+  "mergesRefused": 664
+ },
+ "failures": []
+}

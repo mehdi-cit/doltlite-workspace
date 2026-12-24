@@ -1,0 +1,14 @@
+{"cases":300,"comparisons":1200,"tables":1388,"rows":4218,"wsTables":533,"modified":1388,"wsUncommittedLeftOut":88,"wsCases":300,"unavailable":212,"wsShadowed":69,"wsShadowedRows":"ws.diff modified stat: 6 rows expected, [{\"table_name\":\"stat\",\"rows_unmodified\":0,\"rows_added\":4,\"rows_deleted\":1,\"rows_modified\":1,\"cells_added\":12,\"cells_deleted\":3,\"cells_modified\":2,\"old_row_count\":2,\"new_row_count\":5,\"old_cell_count\":6,\"new_cell_count\":15},{\"table_name\":\"u3\",\"rows_unmodified\":2,\"rows_added\":1,\"rows_deleted\":0,\"rows_m"}
+{"cases":494,"comparisons":1984,"tables":2628,"rows":5306,"wsTables":1064,"modified":1755,"unavailable":368,"wsUncommittedLeftOut":124,"wsCases":494,"added":385,"removed":347,"renamed":141,"wsListsDoltSchemas":100,"wsShadowed":89,"wsShadowedRows":"ws.diff modified stat: 1 rows expected, []","phantomRows":29,"wsDroppedTableRowsMissColumns":11,"pkChanged":155,"couldNotBeMatched":25,"wsRowsMissCommittedColumns":21,"wsRowsHideDroppedColumns":7,"wsRenamedColumnSkipped":2}
+--- 1x seeds 2016 pair 7153ebddf7a54c427c9a54190f1dce3e43ee523d,abc570d6b14a8ca0c65735510231add394ca03fb
+modified T x pkChanged=false: counts expected {"added":1,"removed":1,"modified":3} actual {"added":1,"removed":1,"modified":0}; columns id,c0,c1,c2,r2 -> id,c0,c1,c2,a3
+--- 1x seeds 2056 pair undefined
+ws.diff modified t1: 6 rows expected, 0 listed
+--- 1x seeds 2106 pair undefined
+ws.diff modified u3: 1 rows expected, 0 listed
+--- 1x seeds 2155 pair b,ccb137b5a9b4ad9a9745959a7b2ddf67a82b5dc8
+modified stat pkChanged=false: counts expected {"added":0,"removed":0,"modified":3} actual {"added":0,"removed":0,"modified":0}; columns id,c0,c1,c2,a1 -> id,c0,c1,c2,a2
+--- 1x seeds 2295 pair undefined
+ws.diff modified m3: 2 rows expected, 0 listed
+--- 1x seeds 2443 pair undefined
+ws.diff modified dolt x: 4 rows expected, 0 listed

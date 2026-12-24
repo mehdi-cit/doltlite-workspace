@@ -45,6 +45,9 @@ export async function attachInstance(ctx: AttachContext, id: string, filePath: s
     if (e instanceof Error && /file is not a database/i.test(e.message)) { // ISSUE A-3
       throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${fileLabel(filePath)} is not a database file (${e.message}). Nothing was changed.`, id, { path: path.resolve(filePath) });
     }
+    if (e instanceof Error && /invalid (?:branch|tag) name/i.test(e.message)) {
+      throw new LibraryError("INVALID_SANDBOX_NAME", `DoltLite does not accept the sandbox branch name ${JSON.stringify(ctx.sandboxBranch.slice(0, 60))}. Nothing was changed.`, id);
+    }
     throw annotateError(e, id);
   }
 }
@@ -87,6 +90,8 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
         throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${label} is not a DoltLite database (engine "${String(engine)}"). Stock SQLite files have no version control.`, id, at);
       }
       const names = new Set((await admin.all("SELECT name FROM dolt_branches")).map((r) => String(r.name)));
+      // every database has at least one branch: this one was not really read
+      if (names.size === 0) throw new LibraryError("NOT_A_DOLTLITE_DATABASE", `${label} cannot be read: it is damaged, or its path is too long for the driver (${canonical.length} characters).`, id, at);
       if (!names.has(source)) throw new LibraryError("SOURCE_BRANCH_MISSING", `The source branch "${source}" does not exist in ${label}.`, id, at);
       const exists = names.has(sandbox);
       if (exists && !resume) {

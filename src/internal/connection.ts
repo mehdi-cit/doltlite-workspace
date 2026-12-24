@@ -1,5 +1,6 @@
 import { LibraryError } from "../errors.js";
 import type { IDatabaseConnection, IDatabaseDriverAdapter, IStatement } from "../adapter/types.js";
+import { breathe } from "./breathe.js";
 import { nativeBusySlice, realClock, withBusyRetry, type Clock } from "./busy.js";
 import { VERIFIED_DRIVER_VERSION, decideBytecode, decideLexical, evaluateGuardSelfTest, lexStatementStart, parameterCountFrom, type ExplainRow } from "./guard.js";
 import { normalizeRow } from "./json.js";
@@ -136,8 +137,12 @@ export class Conn {
 
   // ---- busy handling (D33) -------------------------------------------------------------------------------
 
-  /** Run fn, retrying busy errors asynchronously outside a transaction (D33). Only at safe restart points. */
-  withRetry<T>(fn: () => T): Promise<T> {
+  /**
+   * Run fn, retrying busy errors asynchronously outside a transaction (D33). Only at safe restart points. Every library statement comes
+   * through here, so this is where the event loop gets its turn when much work is queued.
+   */
+  async withRetry<T>(fn: () => T): Promise<T> {
+    await breathe();
     return withBusyRetry(fn, { busyTimeoutMs: this.busyTimeoutMs, clock: this.clock, inTransaction: () => this.raw.isTransaction });
   }
 

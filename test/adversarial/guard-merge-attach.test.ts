@@ -74,13 +74,12 @@ describe("guard: pragmas and session state", () => {
     expect(rows(file, "main", "SELECT count(*) AS n FROM c")).toEqual([{ n: 1 }]);
   });
 
-  it("held: dolt_* calls hidden in triggers and views are refused by DoltLite, and no branch appears", async () => {
+  it("held: dolt_* calls hidden in triggers and views are refused when they are created, and no branch appears", async () => {
+    // before, DoltLite refused them only when they ran: after a merge, a trigger like this one blocked every insert on main
     const { ws, file } = await attached();
-    await ws.executeInstance("a", "CREATE TRIGGER x AFTER INSERT ON t BEGIN SELECT dolt_branch('evil'); END");
-    expect((await thrown(ws.executeInstance("a", "INSERT INTO t VALUES (50,'x')"))).message).toMatch(/unsafe use of dolt_branch\(\)|dolt_branch\(\) is not allowed/);
-    await ws.executeInstance("a", "DROP TRIGGER x");
-    await ws.executeInstance("a", "CREATE VIEW vv AS SELECT dolt_checkout('main') AS x");
-    expect((await thrown(ws.queryInstance("a", "SELECT * FROM vv"))).message).toContain("unsafe use of dolt_checkout()");
+    expect((await thrown(ws.executeInstance("a", "CREATE TRIGGER x AFTER INSERT ON t BEGIN SELECT dolt_branch('evil'); END"))).message).toMatch(/dolt_branch\(\) is not allowed/);
+    await ws.executeInstance("a", "INSERT INTO t VALUES (50,'x')");
+    expect((await thrown(ws.executeInstance("a", "CREATE VIEW vv AS SELECT dolt_checkout('main') AS x"))).message).toMatch(/dolt_checkout\(\) is not allowed/);
     expect(rows(file, "main", "SELECT name FROM dolt_branches WHERE name = 'evil'")).toEqual([]);
     expect(await ws.queryInstance("a", "SELECT active_branch() AS b")).toEqual([{ b: ws.sandboxBranchName }]);
   });

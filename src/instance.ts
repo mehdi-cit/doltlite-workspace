@@ -3,6 +3,7 @@ import type { IDatabaseDriverAdapter } from "./adapter/types.js";
 import { LibraryError } from "./errors.js";
 import type { Clock } from "./internal/busy.js";
 import { Conn } from "./internal/connection.js";
+import { checkOptionNames } from "./internal/options.js";
 import { canonicalizePath } from "./internal/paths.js";
 import { assertBusyTimeout } from "./internal/sql.js";
 import * as vc from "./ops/vc.js";
@@ -58,6 +59,8 @@ export class DoltLiteInstance {
   readonly state: InstanceState;
 
   constructor(filePath: string, adapter: IDatabaseDriverAdapter, options: DoltLiteInstanceOptions = {}) {
+    checkOptionNames(options, ["id", "branch", "busyTimeoutMs", "committer"]);
+    checkOptionNames(options.committer, ["name", "email"], "committer");
     this.filePath = canonicalizePath(filePath);
     this.id = options.id ?? path.basename(this.filePath);
     if (typeof this.id !== "string" || this.id.length === 0) throw new LibraryError("INVALID_ARGUMENT", "An instance id must be a non-empty string.");

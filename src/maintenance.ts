@@ -6,8 +6,9 @@ import { LibraryError } from "./errors.js";
 import { DoltLiteInstance } from "./instance.js";
 import { DEFAULT_SANDBOX_PREFIX } from "./internal/naming.js";
 import { canonicalizePath, fileLabel, rejectUnsupportedPath } from "./internal/paths.js";
-import { forgetSandboxSource } from "./internal/sandbox-source.js";
-import { openConnectionCount } from "./internal/registry.js";
+import { checkOptionNames } from "./internal/options.js";
+import { forgetSandboxSource, readSandboxSources } from "./internal/sandbox-source.js";
+import { mutexFor, openConnectionCount } from "./internal/registry.js";
 
 export interface SandboxListOptions {
   /** The branch sandboxes are compared with. Default: "main". */
@@ -81,6 +82,7 @@ async function readSandboxes(inst: DoltLiteInstance, sourceBranch: string, prefi
  * still using one, so decide with your own records (the sandbox names your jobs stored) before deleting anything.
  */
 export async function listSandboxes(filePath: string, options: SandboxListOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<SandboxInfo[]> {
+  checkOptionNames(options, ["sourceBranch", "prefix"]);
   const sourceBranch = options.sourceBranch ?? "main";
   const prefix = options.prefix ?? DEFAULT_SANDBOX_PREFIX;
   checkPrefix(prefix);
@@ -105,6 +107,7 @@ export interface SandboxLocation {
 export async function findSandbox(name: string, files: Readonly<Record<string, string>>, options: SandboxListOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<SandboxLocation[]> {
   if (typeof name !== "string" || name.length === 0) throw new LibraryError("INVALID_ARGUMENT", "name must be a non-empty sandbox name.");
   if (typeof files !== "object" || files === null) throw new LibraryError("INVALID_ARGUMENT", "files must be an object { id: path }.");
+  checkOptionNames(options, ["sourceBranch", "prefix"]);
   const out: SandboxLocation[] = [];
   for (const [id, file] of Object.entries(files)) {
     try {
@@ -126,6 +129,7 @@ export async function findSandbox(name: string, files: Readonly<Record<string, s
  * workspace that is still running: its next write fails. Returns one entry per name; safe to repeat.
  */
 export async function deleteSandboxes(filePath: string, names: readonly string[], options: DeleteSandboxesOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<SandboxDeletion[]> {
+  checkOptionNames(options, ["sourceBranch", "prefix", "force"]);
   const sourceBranch = options.sourceBranch ?? "main";
   const prefix = options.prefix ?? DEFAULT_SANDBOX_PREFIX;
   checkPrefix(prefix);
@@ -158,6 +162,20 @@ export async function deleteSandboxes(filePath: string, names: readonly string[]
   });
 }
 
+/** A process killed while it attached or ended a sandbox can leave the record of a sandbox that does not exist. */
+async function forgetEndedSandboxes(inst: DoltLiteInstance): Promise<void> {
+  const release = await mutexFor(inst.filePath).acquire();
+  try {
+    const conn = inst.connection();
+    await conn.enqueue(async () => {
+      const branches = new Set((await conn.all("SELECT name FROM dolt_branches")).map((r) => String(r.name)));
+      for (const sandbox of (await readSandboxSources(conn)).keys()) if (!branches.has(sandbox)) await forgetSandboxSource(conn, sandbox);
+    });
+  } finally {
+    release();
+  }
+}
+
 /**
  * Reclaim the space of deleted branches and old data (`dolt_gc`). The file never shrinks otherwise. Run it when no process
  * is writing to the file (a maintenance window, or at startup before any workspace is attached): writers in this process wait
@@ -179,6 +197,7 @@ export async function compactDatabase(filePath: string, adapter: IDatabaseDriver
   }
   // execute takes this process's write lock on the file, so writers in this process wait for the gc
   return withSource(filePath, undefined, adapter, async (inst) => {
+    await forgetEndedSandboxes(inst);
     const result = await inst.execute("SELECT dolt_gc() AS report");
     return String((result.rows?.[0] as { report?: unknown } | undefined)?.report ?? "");
   });

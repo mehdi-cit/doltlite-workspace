@@ -5,6 +5,7 @@ import { deleteSandboxes as deleteSandboxBranches, listSandboxes, type SandboxIn
 import { DEFAULT_BUSY_TIMEOUT_MS, type DoltLiteInstance } from "./instance.js";
 import { getRegistry } from "./internal/registry.js";
 import { resolveSandboxName } from "./internal/naming.js";
+import { checkOptionNames } from "./internal/options.js";
 import { canonicalizePath, fileLabel } from "./internal/paths.js";
 import { assertBusyTimeout } from "./internal/sql.js";
 import { attachInstance } from "./ops/attach.js";
@@ -49,6 +50,8 @@ export class Workspace {
   }
 
   constructor(options: WorkspaceOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter) {
+    checkOptionNames(options, ["defaultSourceBranch", "sandboxBranchName", "sandboxPrefix", "busyTimeoutMs", "committer"]);
+    checkOptionNames(options.committer, ["name", "email"], "committer");
     getRegistry(); // an incompatible registry throws here, at first use (D34)
     if (options.committer !== undefined && (typeof options.committer.name !== "string" || options.committer.name.length === 0)) {
       throw new LibraryError("INVALID_ARGUMENT", "committer.name must be a non-empty string.");
@@ -68,6 +71,8 @@ export class Workspace {
 
   async attachInstance(id: string, filePath: string, options: InstanceAttachOptions = {}): Promise<void> {
     if (typeof id !== "string" || id.length === 0) throw new LibraryError("INVALID_ARGUMENT", "An instance id must be a non-empty string.");
+    checkOptionNames(options, ["sourceBranch", "config", "resume"]);
+    checkOptionNames(options.config, ["defaultSourceBranch"], "config");
     if (this.instances.has(id) || this.attaching.has(id)) throw new LibraryError("INVALID_ARGUMENT", `An instance with the id "${id}" is already attached.`, id);
     let canonical: string;
     try {
@@ -107,7 +112,7 @@ export class Workspace {
 
   getInstance(id: string): DoltLiteInstance {
     const instance = this.instances.get(id);
-    if (instance === undefined) throw new LibraryError("INVALID_ARGUMENT", `No instance with the id "${id}" is attached.`, id);
+    if (instance === undefined) throw new LibraryError("INVALID_ARGUMENT", `No instance with the id "${String(id)}" is attached.`, String(id));
     return instance;
   }
 
@@ -233,6 +238,7 @@ export class Workspace {
    * later with `resume: true`, in this workspace or in a new one with the same sandboxBranchName.
    */
   async detachInstance(id: string, options: { discard?: boolean; keep?: boolean } = {}): Promise<void> {
+    checkOptionNames(options, ["discard", "keep"]);
     const instance = this.getInstance(id);
     const discard = options.discard === true;
     if (options.keep === true) {
@@ -261,7 +267,8 @@ export class Workspace {
    * nothing, if any instance has unmerged work. `discard: true` skips that check. Not atomic across files: a partial
    * failure throws WorkspaceOperationError with one outcome per instance, and the call can be repeated.
    */
-  destroy(options: { discard?: boolean } = {}): Promise<void> {
+  async destroy(options: { discard?: boolean } = {}): Promise<void> {
+    checkOptionNames(options, ["discard"]);
     // one destroy at a time: a second call waits for the first and then finds nothing left to delete (ISSUE L-3)
     const run = this.destroyQueue.then(() => this.#destroyNow(options));
     this.destroyQueue = run.catch(() => undefined);

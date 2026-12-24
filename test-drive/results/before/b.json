@@ -1,0 +1,94 @@
+{
+  "B1": {
+    "title": "Every kind of row conflict, every take",
+    "status": "FAIL",
+    "seconds": 4.1,
+    "notes": {
+      "control": "expected row 7 with b='b0' -> CHECK FAILED: control",
+      "cases": "4 key shapes x 7 kinds x 3 takes (delete rows have no 'columns')",
+      "typedValueProblems": [
+        "untouched BLOB column, take sandbox: LibraryError \"statements[0]: params[1] is a Object. Parameters must be null, a numbe\"; my edit still in the sandbox: false; previewMerge clean afterwards: true",
+        "untouched BLOB column, take columns: LibraryError \"statements[0]: params[1] is a Object. Parameters must be null, a numbe\"; my edit still in the sandbox: false; previewMerge clean afterwards: true",
+        "untouched integer above 2^53, take sandbox: TypeError \"Do not know how to serialize a BigInt\"; my edit still in the sandbox: false; previewMerge clean afterwards: true",
+        "untouched integer above 2^53, take columns: TypeError \"Do not know how to serialize a BigInt\"; my edit still in the sandbox: false; previewMerge clean afterwards: true",
+        "untyped big-integer key: a duplicate row appeared and the conflict row kept the source value: [{\"t\":\"integer\",\"k\":\"9007199254740993\",\"v\":2},{\"t\":\"text\",\"k\":\"'9007199254740993'\",\"v\":1}]"
+      ]
+    },
+    "detail": "Error: CHECK FAILED: untouched BLOB column, take sandbox: LibraryError \"statements[0]: params[1] is a Object. Parameters must be null, a numbe\"; my edit still in the sandbox: false; previewMerge clean afterwards: true\n  untouched BLOB column, take columns: LibraryError \"statements[0]: params[1] is a Object. Parameters must be null, a numbe\"; my edit still in the sandbox: false; previewMerge clean afterwards: true\n  untouched integer above 2^53, take sandbox: TypeError \"Do not know how to serialize a BigInt\"; my edit still in the sandbox: false; previewMerge clean afterwards: true\n  untouched integer above 2^53, take columns: TypeError \"Do not know how to serialize a BigInt\"; my edit still in the sandbox: false; previewMerge clean afterwards: true\n  untyped big-integer key: a duplicate row appeared and the conflict row kept the source value: [{\"t\":\"integer\",\"k\":\"9007199254740993\",\"v\":2},{\"t\":\"text\",\"k\":\"'9007199254740993'\",\"v\":1}]\n    at assert (file:///C:/Code/test/test-drive/lib.mjs:44:58)\n    at Object.fn (file:///C:/Code/test/test-drive/b.mjs:101:3)\n    at async main (file:///C:/Code/test/test-drive/lib.mjs:72:11)\n    at async file:///C:/Code/test/test-drive/b.mjs:354:1"
+  },
+  "B2": {
+    "title": "Only conflicting columns are touched",
+    "status": "PASS",
+    "seconds": 1,
+    "notes": {
+      "control": "columns expectation applied to a sandbox take -> CHECK FAILED: control",
+      "remark": "take 'sandbox'/'source' is whole-row (documented, announced in wholeRowLoses); 'columns' keeps both sides' independent edits"
+    }
+  },
+  "B3": {
+    "title": "The world moves during the decision",
+    "status": "FAIL",
+    "seconds": 2.4,
+    "notes": {
+      "control": "expected the old price 10 after a quiet resolution -> CHECK FAILED: control",
+      "move between internal sync and merge": "refused: conflicts",
+      "silentOverwrites": [
+        "columns decision, newer price on the same row: main had {\"id\":1,\"price\":99,\"name\":\"a\",\"note\":\"n\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}",
+        "sandbox decision, newer price on the same row: main had {\"id\":1,\"price\":99,\"name\":\"a\",\"note\":\"n\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}",
+        "columns decision, newer edit of ANOTHER column (name): main had {\"id\":1,\"price\":12,\"name\":\"renamed\",\"note\":\"n\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}",
+        "new conflict on a row nobody decided (row 2): our edit of row 2 (price 21) is gone without a decision or an error; main has 88",
+        "peer deleted the row: the deleted row is back: {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}",
+        "peer reused the key for another record: main had {\"id\":1,\"price\":500,\"name\":\"OTHER RECORD\",\"note\":\"x\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}"
+      ]
+    },
+    "detail": "Error: CHECK FAILED: 6 silent overwrite(s):\n  columns decision, newer price on the same row: main had {\"id\":1,\"price\":99,\"name\":\"a\",\"note\":\"n\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}\n  sandbox decision, newer price on the same row: main had {\"id\":1,\"price\":99,\"name\":\"a\",\"note\":\"n\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}\n  columns decision, newer edit of ANOTHER column (name): main had {\"id\":1,\"price\":12,\"name\":\"renamed\",\"note\":\"n\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}\n  new conflict on a row nobody decided (row 2): our edit of row 2 (price 21) is gone without a decision or an error; main has 88\n  peer deleted the row: the deleted row is back: {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}\n  peer reused the key for another record: main had {\"id\":1,\"price\":500,\"name\":\"OTHER RECORD\",\"note\":\"x\"}, now {\"id\":1,\"price\":11,\"name\":\"a\",\"note\":\"n\"}\n    at assert (file:///C:/Code/test/test-drive/lib.mjs:44:58)\n    at Object.fn (file:///C:/Code/test/test-drive/b.mjs:196:3)\n    at async main (file:///C:/Code/test/test-drive/lib.mjs:72:11)\n    at async file:///C:/Code/test/test-drive/b.mjs:354:1"
+  },
+  "B4": {
+    "title": "A resolution that breaks a rule",
+    "status": "FAIL",
+    "seconds": 1.9,
+    "notes": {
+      "reduced": "a plain NOT NULL violation cannot be produced by any resolution (neither side can hold NULL in a NOT NULL column); tried as CHECK(a IS NOT NULL OR b IS NOT NULL)",
+      "check": "refused: ERR_SQLITE_ERROR CHECK constraint failed: a<=b",
+      "check second": "source resolution landed: [{\"id\":1,\"a\":1,\"b\":2}]",
+      "unique": "refused: ERR_SQLITE_ERROR UNIQUE constraint failed: p.b",
+      "unique second": "source resolution landed: [{\"id\":1,\"a\":0,\"b\":12},{\"id\":2,\"a\":0,\"b\":11}]",
+      "notnull_check": "refused: ERR_SQLITE_ERROR CHECK constraint failed: a IS NOT NULL OR b IS NOT NULL",
+      "notnull_check second": "source resolution landed: [{\"id\":1,\"a\":3,\"b\":null}]",
+      "fk": "refused: ERR_SQLITE_ERROR FOREIGN KEY constraint failed",
+      "fk second": "source resolution landed: [{\"id\":1,\"x\":3,\"y\":3}]",
+      "control": "expected main head to have changed -> CHECK FAILED: control",
+      "row plan": "refused: other mergeBack failed on \"d\" during prepare: UNIQUE constraint failed: p.sku. Nothing"
+    },
+    "detail": "Error: CHECK FAILED: check: after the refused resolution the sandbox no longer holds my work: was [{\"id\":1,\"a\":5,\"b\":8}], now [{\"id\":1,\"a\":1,\"b\":2}]\n  check: previewMerge is clean after the refusal, so a plain mergeBack() lands WITHOUT my edit\n  unique: after the refused resolution the sandbox no longer holds my work: was [{\"id\":1,\"a\":0,\"b\":11},{\"id\":2,\"a\":0,\"b\":12}], now [{\"id\":1,\"a\":0,\"b\":12},{\"id\":2,\"a\":0,\"b\":11}]\n  unique: previewMerge is clean after the refusal, so a plain mergeBack() lands WITHOUT my edit\n  notnull_check: after the refused resolution the sandbox no longer holds my work: was [{\"id\":1,\"a\":null,\"b\":2}], now [{\"id\":1,\"a\":3,\"b\":null}]\n  notnull_check: previewMerge is clean after the refusal, so a plain mergeBack() lands WITHOUT my edit\n  fk: after the refused resolution the sandbox no longer holds my work: was [{\"id\":1,\"x\":2,\"y\":2}], now [{\"id\":1,\"x\":3,\"y\":3}]\n  fk: previewMerge is clean after the refusal, so a plain mergeBack() lands WITHOUT my edit\n  plan default sandbox: ACCEPTED; main = [{\"id\":1,\"sku\":\"x\"},{\"id\":2,\"sku\":\"mine\"},{\"id\":3,\"sku\":\"mine\"}], integrity_check: non-unique entry in index sqlite_autoindex_p_1\n  force: ACCEPTED; main = [{\"id\":1,\"sku\":\"x\"},{\"id\":2,\"sku\":\"mine\"},{\"id\":3,\"sku\":\"mine\"}], integrity_check: non-unique entry in index sqlite_autoindex_p_1\n  whole-table plan: ACCEPTED; main = [{\"id\":1,\"sku\":\"x\"},{\"id\":2,\"sku\":\"mine\"},{\"id\":3,\"sku\":\"mine\"}], integrity_check: non-unique entry in index sqlite_autoindex_p_1\n    at assert (file:///C:/Code/test/test-drive/lib.mjs:44:58)\n    at Object.fn (file:///C:/Code/test/test-drive/b.mjs:245:3)\n    at async main (file:///C:/Code/test/test-drive/lib.mjs:72:11)\n    at async file:///C:/Code/test/test-drive/b.mjs:354:1"
+  },
+  "B5": {
+    "title": "5,000 conflicts in 3 tables, mixed decisions",
+    "status": "PASS",
+    "seconds": 16.9,
+    "notes": {
+      "readSeconds": 0.32092050000000016,
+      "resolveSeconds": 16.0909908,
+      "control": "one expected row broken -> CHECK FAILED: t2 33"
+    }
+  },
+  "B6": {
+    "title": "Wrong decisions are refused and change nothing",
+    "status": "FAIL",
+    "seconds": 0.9,
+    "notes": {
+      "wrongInputs": 25,
+      "control": "expected a changed state -> CHECK FAILED: control"
+    },
+    "detail": "Error: CHECK FAILED: columns {} accepted for columns named constructor/toString changed on both sides; main = [{\"id\":1,\"constructor\":\"t\",\"toString\":\"t\"}]\n    at assert (file:///C:/Code/test/test-drive/lib.mjs:44:58)\n    at Object.fn (file:///C:/Code/test/test-drive/b.mjs:323:3)\n    at async main (file:///C:/Code/test/test-drive/lib.mjs:72:11)\n    at async file:///C:/Code/test/test-drive/b.mjs:354:1"
+  },
+  "B7": {
+    "title": "Whole-table and row plans and force give the B1 results",
+    "status": "PASS",
+    "seconds": 3.3,
+    "notes": {
+      "control": "source expectation against a sandbox plan -> CHECK FAILED: control",
+      "plans": 6
+    }
+  }
+}

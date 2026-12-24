@@ -67,6 +67,7 @@ The library is plain code you call: no server, no ORM, no network service, no LL
 
 Read these before you adopt the library.
 
+- **The driver can end your process, rarely, without an exception.** No `try`/`catch` sees it. Any application that must stay up has to run the database work in a child process and be ready to repeat it: [When the driver crashes](#when-the-driver-crashes) shows how, with `doltlite-workspace/isolated`.
 - **A resolution plan replaces whole rows.** A `resolutions` choice decides a conflicting row as a whole. Suppose you changed a product's `price`, a colleague changed its `name` and its `price`, and you take `"sandbox"`. Your price wins, and **the colleague's new name is reverted without warning**, because DoltLite resolves a conflict row by row, not cell by cell. Changes to *different* columns that do not conflict merge cleanly without any plan. To keep both people's edits on a conflicting row, do not take `"sandbox"`. Instead, take `"source"` in `syncFromSource`, re-read the rows, apply your own change again in your objects, save and merge (GUIDE 7.9).
 - **Everything rests on DoltLite.** Branches, merges, conflict detection and the file format all come from [DoltLite](https://github.com/dolthub/doltlite) (`@dolthub/doltlite`, a young project before 1.0). The library accepts exactly the version it was verified with (`0.51.15`), refuses a driver whose behaviour breaks the execution guard (see [Driver versions](#driver-versions)), and its test suite records the merge behaviour it relies on. Still, if DoltLite changes its API or merge semantics, or stops being maintained, this library is affected the same way, and it has no other backend. A newer DoltLite version needs a new release of this library.
 
@@ -78,7 +79,9 @@ npm install doltlite-workspace @dolthub/doltlite
 
 `@dolthub/doltlite` is a peer dependency (exactly `0.51.15`, the version the library was verified with, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0` (the test suite and the smoke test pass on 22.12.0 and on 24). Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. A DoltLite database is one file: create it with `createDatabase` (see [Managing database files](#managing-database-files)) or with the driver or the `doltlite` CLI.
 
-> **Bun is not supported.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`). It is reproducible with the driver alone and does not happen on Node. Details: [docs/BUN_CRASH.md](docs/BUN_CRASH.md).
+> **Bun is not supported.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`). It is reproducible with the driver alone; the same tests did not crash Node. Details: [docs/BUN_CRASH.md](docs/BUN_CRASH.md).
+>
+> **Node can crash too, but rarely** (seen on Windows, about once in several thousand request cycles). Applications must expect it: see [When the driver crashes](#when-the-driver-crashes).
 
 ## Quick start
 
@@ -198,7 +201,7 @@ await ws.attachInstance("notes", file); // createDatabase returns the canonical 
 
 1. `saveWork(message)` commits every sandbox (`-A`, skipping an empty one). Tables matched by the database's ignore table are never committed.
 2. Optionally `previewSync()` then `syncFromSource()` to bring other people's committed work into the sandbox first. The sandbox must be saved (`UNSAVED_WORK`). A dirty source branch is fine for a sync, because only its committed tip is read.
-3. `previewMerge()` then `mergeBack()`. `mergeBack` locks every file (in sorted path order), checks every instance, prepares each merge in an open `BEGIN IMMEDIATE` transaction, and only if every instance is clean commits them one after the other. A conflict, a schema conflict or a constraint violation on any instance rolls back all of them and throws `WorkspaceOperationError` with one `ConflictReport` per instance. Nothing is committed anywhere. Sandbox branches are never deleted by `mergeBack`.
+3. `previewMerge()` then `mergeBack()`. `mergeBack` locks every file (in sorted path order), checks every instance, prepares each merge in an open `BEGIN IMMEDIATE` transaction (in the same path order, whatever the attach order), and only if every instance is clean commits them one after the other. A conflict, a schema conflict or a constraint violation on any instance rolls back all of them and throws `WorkspaceOperationError` with one `ConflictReport` per instance. Nothing is committed anywhere. Sandbox branches are never deleted by `mergeBack`.
 4. `destroy()` when done.
 
 **Refusals.** `mergeBack` (and `previewMerge`) refuse with `UNSAVED_WORK` when a sandbox has uncommitted changes, and with `SOURCE_DIRTY` when a source branch has uncommitted changes made by someone else, naming the instances. The reason: a branch's uncommitted work is shared by every connection on it, so the merge commit would silently include somebody's unfinished edits. They must commit or discard them first. The check runs under the file locks and is repeated inside each transaction.
@@ -237,6 +240,69 @@ If someone deleted the source branch meanwhile, `status()` reports `sourceMissin
 
 The library stores nothing about your workspace. **Persist your own workspace configuration** (instance ids, file paths, source branches, the sandbox name) if you want crash recovery. Passing different source branches on resume can merge a sandbox into the wrong branch.
 
+## When the driver crashes
+
+**Your application must expect this and handle it.** The DoltLite driver has a memory error that, about once in several thousand request cycles, ends the whole Node process (seen on Windows; Linux and macOS are not ruled out). There is no exception: no `try`/`catch`, no `finally` and no `process.on("uncaughtException")` runs, so the library cannot catch it from inside the process either. The files stay intact, as after any killed process. Cause and evidence: [`test-drive/DRIVER-CRASH.md`](test-drive/DRIVER-CRASH.md).
+
+The way to survive it is to keep the database work in a **child process**. `doltlite-workspace/isolated` does that for you: a crash ends the child, and your application gets an error with the code `PROCESS_CRASHED`, or the job is repeated in a new process.
+
+```ts
+// app.ts
+import { JobProcess, ProcessCrashedError } from "doltlite-workspace/isolated";
+
+const db = new JobProcess(new URL("./db-jobs.js", import.meta.url), {
+  onCrash: (end) => console.error("The database process ended", end)      // { exitCode, signal, nativeCrash }
+});
+
+try {
+  await db.run("addStock", { file: "shop.db", sku: "saw", qty: 5 }, { jobId: "delivery-17", retries: 2 });
+} catch (error) {
+  if (!(error instanceof ProcessCrashedError)) throw error;                // the job's own errors arrive as in one process
+  console.error(`${error.jobId} is not confirmed after ${error.attempts} attempts`); // report it, or run it again later with the same jobId
+}
+await db.close();                                                          // at shutdown: waits for running jobs
+```
+
+**Repeating is reasonable, but only for a job that is safe to repeat.** The crash depends on where things happen to lie in memory, so a second attempt in a new process almost always works. But the process may have ended *just after* the merge, before the answer was sent, and then a plain repeat would do the work twice. That is why `retries` is 0 unless you set it, and why `ProcessCrashedError` has `retryable: false`: whether the work landed is unknown. The remedy is to store the job's id **in the same database, in the same merge** as its work:
+
+```ts
+// db-jobs.ts: every exported function is a job. It gets (input, { jobId, attempt }) and returns plain data.
+import { Workspace, deleteSandboxes } from "doltlite-workspace";
+import type { JobContext } from "doltlite-workspace/isolated";
+
+// once, in your schema: CREATE TABLE applied_jobs(job_id TEXT PRIMARY KEY);
+export async function addStock({ file, sku, qty }: { file: string; sku: string; qty: number }, { jobId }: JobContext) {
+  const sandbox = `ws-${jobId}`;
+  await deleteSandboxes(file, [sandbox], { force: true });                  // what a crashed attempt left behind: never merged, done again below
+  const ws = new Workspace({ defaultSourceBranch: "main", sandboxBranchName: sandbox });
+  try {
+    await ws.attachInstance("shop", file);
+    const done = await ws.queryInstance("shop", "SELECT 1 FROM applied_jobs WHERE job_id = ?", [jobId]);
+    if (done.length > 0) return;                                            // the earlier attempt had merged
+    await ws.executeBatch("shop", [
+      { sql: "UPDATE stock SET qty = qty + ? WHERE sku = ?", params: [qty, sku] },
+      { sql: "INSERT INTO applied_jobs(job_id) VALUES (?)", params: [jobId] }
+    ]);
+    await ws.saveWork(`job ${jobId}`);
+    await ws.mergeBack();
+  } finally {
+    await ws.destroy({ discard: true });
+  }
+}
+```
+
+This job lands exactly once wherever the process ends; a test kills it at 40 different moments. Things to know:
+
+- **`jobId`** must be the same for every attempt, also after a restart of your application: use the id of the request or the message, and make it valid in a branch name. Two jobs with the same id must not run at the same time.
+- **A job over several files** can be cut off between two commits of `mergeBack`. Do not discard then: keep a job record and finish with `resume: true` ([Crash recovery](#crash-recovery), `GUIDE.md` 7.4).
+- **Jobs that run together share the process.** A crash ends all of them; each is repeated or fails by its own `retries`. A `JobProcess` per file or per tenant limits that.
+- **Input and result are copied** between the processes: plain data, dates, maps, bytes and big integers, but no functions, class instances or open workspaces.
+- An error the job throws is not a crash: it arrives with its class (`LibraryError`, `WorkspaceOperationError`, so `refusalOf` works) and is never repeated.
+- The process starts at the first job, stays for the next ones, and does not keep your application running while it is idle. It also takes the driver's blocking work off your application's event loop.
+- A worker thread is not enough: a native crash ends every thread of the process.
+
+Without `JobProcess`, the same rules hold with any supervisor (a container platform, `pm2`, a queue worker): restart the process, and make the interrupted work safe to repeat.
+
 ## Atomicity limits
 
 `saveWork`, the commit phase of `mergeBack`, `syncFromSource` and `destroy` are not atomic across files: DoltLite has no cross-file transaction. If one instance fails, the others have already finished, and the call throws `WorkspaceOperationError` with one outcome per instance (`succeeded`, `failed`, `skipped`; a failed outcome keeps the raw DoltLite error as `cause`). All of them are safe to run again. The prepare phase of `mergeBack` is all or nothing; only the final commit step can be partial, and a re-run finishes it. Such an error has `partial: true`: **do not discard the sandboxes then** (that would delete the unmerged files' work); call the same method again.
@@ -267,6 +333,7 @@ Library errors have a `code`:
 | `BRANCH_IN_USE` | Live sandboxes were made from the branch, or a sandbox does not record its source. The message names them: end them first. |
 | `REVISION_MISSING` | `createBranch` or `compareRevisions` was given something that is neither a branch nor a full commit hash of the file. |
 | `SANDBOX_NOT_ALLOWED` | A branch call was given a sandbox. End sandboxes with `destroy`, `detachInstance` or `deleteSandboxes`. |
+| `PROCESS_CRASHED` | From `doltlite-workspace/isolated`: the child process ended during the job. Whether its work was merged is not known ([When the driver crashes](#when-the-driver-crashes)). |
 | `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, …). |
 
 ## The execution guard
@@ -306,9 +373,9 @@ An app may use only part of a database. Nothing special is needed: attach it, qu
 
 ## Concurrency, locks and committer identity
 
-- Each workspace opens its own connections per file; one durable writer per file. A process-wide write mutex per canonical file path serializes writers in your process, always acquired in sorted order for multi-file calls, so concurrent merges cannot deadlock. Across processes, a peer waiting for a held lock fails after `busyTimeoutMs`.
+- Each workspace opens its own connections per file; one durable writer per file. A process-wide write mutex per canonical file path serializes writers in your process, always acquired in sorted order for multi-file calls, so concurrent merges cannot deadlock. Write locks between processes are taken in the same order. Across processes, a peer waiting for a held lock fails after `busyTimeoutMs`.
 - **A long merge blocks other writers on that file for its whole run**, and an open reader can delay a writer's `COMMIT` up to the busy timeout. DoltLite has one writer per **file**, not per branch: while a peer holds the write lock on `main`, writes to the sandboxes of that file wait too.
-- **The driver is synchronous: it blocks the event loop while it works**, so nothing else in your process runs meanwhile. Large batches take noticeable time: one `executeBatch` of 10,000 single-row inserts took 0.7 to 0.8 s on a developer laptop, in one uninterrupted block. Run heavy work (large imports, large merges) in a worker thread or a separate process that your application starts; the library has no worker mode. Busy waits run in slices (the longest measured freeze is about 200 ms), but `COMMIT` waits up to `busyTimeoutMs` (at most 2^31−1 ms) in one synchronous call, and DoltLite's own work cannot be split: resolving 30,000 conflicting rows took about 4.6 s and 100,000 rows about 21 s, with the event loop blocked and every file locked. Keep conflicts small.
+- **The driver is synchronous: it blocks the event loop while it works**, so nothing else in your process runs meanwhile. Large batches take noticeable time: one `executeBatch` of 10,000 single-row inserts took 0.7 to 0.8 s on a developer laptop, in one uninterrupted block. Between its statements the library lets the event loop run about every 10 ms, so many small calls started together do not freeze timers and sockets; a single long statement still does. Run heavy work (large imports, large merges) in a worker thread or a separate process that your application starts; the library has no worker mode. Busy waits run in slices (the longest measured freeze is about 200 ms), but `COMMIT` waits up to `busyTimeoutMs` (at most 2^31−1 ms) in one synchronous call, and DoltLite's own work cannot be split: resolving 30,000 conflicting rows took about 4.6 s and 100,000 rows about 21 s, with the event loop blocked and every file locked. Keep conflicts small.
 - **`validate` reads only through its view.** It runs while `mergeBack` holds every file lock, so a workspace call from inside it that needs one of those locks (`executeInstance`, `saveWork`, `previewMerge`, `mergeBack`, `destroy`) fails at once with `INVALID_ARGUMENT` instead of waiting forever. `previewMerge` and `previewSync` never change data but take the same write locks for their length and refuse on a dirty source.
 - **Committer identity.** `new Workspace({ committer: { name, email? } })` is applied to every connection that can write, so commits and merge commits are attributable. Set a distinct committer per agent. Without it DoltLite records `doltlite` and an empty email.
 - After `discard: true`, another workspace parked on the deleted sandbox can still read, but its writes fail naming the missing branch. Two workspaces on one sandbox branch (both `resume`) get refused writes with `database is locked` instead of silent overwrites.
@@ -334,7 +401,7 @@ The package is **ESM-only** and has no top-level `await`, so:
 
 - **ESM:** `import { Workspace } from "doltlite-workspace"`.
 - **CommonJS on Node >= 22.12:** `const { Workspace } = require("doltlite-workspace")` works. On Node 22.12 through 22.x Node prints an `ExperimentalWarning` for `require()` of an ES module (harmless, and gone in newer Node versions); `await import()` never warns. On any Node, `const { Workspace } = await import("doltlite-workspace")` works from CommonJS.
-- **TypeScript** needs `"moduleResolution": "node16"`, `"nodenext"` or `"bundler"` to resolve the exports and the `doltlite-workspace/hints` and `doltlite-workspace/mapper` subpaths; a `typesVersions` entry helps the old `node10` mode find the hints and mapper types.
+- **TypeScript** needs `"moduleResolution": "node16"`, `"nodenext"` or `"bundler"` to resolve the exports and the `doltlite-workspace/hints`, `doltlite-workspace/mapper` and `doltlite-workspace/isolated` subpaths; a `typesVersions` entry helps the old `node10` mode find their types.
 
 Why not a dual build: the library keeps process-wide state (the write mutex, in a registry on `globalThis` under `Symbol.for('doltlite-workspace.registry')`), and two builds loaded side by side would keep two separate mutexes. The registry carries a format version and throws if an incompatible copy is found.
 

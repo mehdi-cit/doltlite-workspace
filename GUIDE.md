@@ -71,7 +71,8 @@ npm install doltlite-workspace @dolthub/doltlite
 - Three entry points:
   - `doltlite-workspace`: the workspace, `createDatabase` and the housekeeping functions;
   - `doltlite-workspace/mapper`: the optional mapper (section 8), including `MapperError`;
-  - `doltlite-workspace/hints`: optional, advisory conflict hints (section 13).
+  - `doltlite-workspace/hints`: optional, advisory conflict hints (section 13);
+  - `doltlite-workspace/isolated`: runs database jobs in a child process, so that a crash of the driver does not end your application (section 7.11).
 
 TypeScript settings that resolve the package and its subpaths:
 
@@ -171,7 +172,7 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 | `diff({ instanceId?, tables?, includeRows?, includeUncommitted?, limit?, offset?, format? })` | What each sandbox changed since it was copied from its source (changes others made to the source meanwhile are not listed) (`format: "patch"` gives SQL patches). Rows or patch statements are paged per table: `limit` (default 100) and `offset`; `stat` has the full counts. Not the mapper's `diff` (section 8). | `Promise<InstanceDiff[]>` |
 | `log({ instanceId?, limit? })` | The sandbox's own commits. | `Promise<InstanceLog[]>` |
 | `saveWork(message)` | Commit every sandbox (skips an unchanged one; safe to repeat). | `Promise<InstanceOutcome[]>` |
-| `previewSync({ includeRows?, rowLimit? })` / `syncFromSource({ force?, resolutions? })` | Pull the source's committed changes into the sandboxes, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
+| `previewSync({ includeRows?, rowLimit? })` / `syncFromSource({ force?, resolutions?, conflicts? })` | Pull the source's committed changes into the sandboxes, all or nothing. `conflicts` (from `readConflicts`): refuse when anything else conflicts by now (7.9). | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
 | `previewMerge({ includeRows?, rowLimit? })` / `mergeBack({ force?, resolutions?, validate?, validateTimeoutMs? })` | Merge every sandbox into its source, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
 | `agentView()` *(sync)* | A narrowed object to hand to an agent or untrusted code (section 13). | `AgentWorkspace` |
 | `getInstance(id)` *(sync)* | The `DoltLiteInstance` of one attached file. Its `query`/`execute` behave exactly like `queryInstance`/`executeInstance` (guarded); version-control methods on it are refused and `close()` throws `INVALID_ARGUMENT` (end it with `detachInstance`). You rarely need it. | `DoltLiteInstance` |
@@ -242,6 +243,8 @@ A source branch other than `main` (a `staging` branch that a person promotes lat
   - `ATTACH`, `DETACH` and `VACUUM`;
   - `TEMP` tables, views and triggers (they would outlive the call on the connection the host shares with an agent and shadow real tables): create a real table instead;
   - pragmas outside an allowlist: reading common settings (`PRAGMA foreign_keys`, `user_version`, …) and the schema pragmas with an argument (`table_info(t)`, `table_xinfo`, `index_list`, `index_info`, `foreign_key_list`, `foreign_key_check`, `integrity_check`, `table_list`) is fine, and `foreign_keys` / `defer_foreign_keys` may be assigned (put back after the call). Everything else is refused, including `database_list` and process-wide settings.
+  - any of these `dolt_*` functions inside a trigger, a view, a default or a check, because it would run later on other connections, also after the merge;
+  - `dolt_diff_stat` and `dolt_diff_summary` without arguments (they mean the row changes of a table called `stat` or `summary`, which DoltLite cannot read safely).
   Reading system tables and table-valued functions (`dolt_log`, `dolt_status`, `dolt_diff`, `dolt_branches`) is allowed. `CREATE TRIGGER … BEGIN … END` is fine. `dolt_docs`, `dolt_ignore` and `dolt_tests` are writable like ordinary tables: note that a pattern added to `dolt_ignore` stops matching tables from being saved; `status()` then shows `ignoredChanges: true` and `destroy` refuses with `UNMERGED_WORK`, so such content is never lost silently.
 - **Not supported:** in-memory databases (`UNSUPPORTED_DATABASE`), plain SQLite files (`NOT_A_DOLTLITE_DATABASE`), `file:` URIs, remotes and credentials (use a standalone `DoltLiteInstance`), databases using `dolt_nonlocal_tables`.
 
@@ -494,7 +497,7 @@ When a peer changed the same data, a plan (section 6) can only say "this side wi
 
 1. `mergeBack` (or `previewMerge`) says there are conflicts. Read the conflicting rows with `previewMerge({ includeRows: true })` and turn them into orientation-free records (`readConflicts`, below).
 2. Present them and collect a **decision** per conflict (a console prompt, a review screen, an LLM, a rule). The records are plain JSON.
-3. `syncFromSource({ resolutions: { <every instance>: { default: "source" } } })`: the sandbox now holds the source's current data, plus all your work that did not conflict, plus the **source's** version of each conflicting row.
+3. `syncFromSource({ conflicts, resolutions: { <every instance>: { default: "source" } } })`: the sandbox now holds the source's current data, plus all your work that did not conflict, plus the **source's** version of each conflicting row.
 4. **Re-read** the sandbox and build **fresh** objects and a fresh snapshot (your old objects and snapshot describe the state before the sync; diffing them now would revert the peer's other changes).
 5. Apply each decision to the fresh objects with your own domain code.
 6. Write the difference (the mapper's `diff` → `order` → `toSql`, or your own SQL), `saveWork`, and `mergeBack` again. Because the sandbox now contains everything on the source, this merge is clean, unless someone changed the source **again** in between: then loop (with a limit).
@@ -516,19 +519,23 @@ const conflicts: RowConflict[] = await readConflicts(ws, await ws.previewMerge({
 //   wholeRowLoses: { sandbox: [...], source: [...] }: the columns a whole-row choice would undo (the pitfall of section 6)
 ```
 
-**Resolving without writing the loop yourself: `resolveConflicts(ws, conflicts, decisions, { validate?, message? })`.** When every answer is "my row", "their row" or "per column, mine or theirs", the library runs steps 3 to 6 for you: it syncs from the source with "source" for every instance with conflicts, writes each final row by primary key (parameterized, one atomic batch per database), saves (the decisions become the commit message: the audit trail) and merges with your `validate`. Decisions are JSON and are checked strictly first (exactly one per conflict, an allowed `take`, only differing columns, a choice for every column changed on both sides, no extra properties), so they may come from a UI or an LLM. A column not named follows its `defaultChoice`, so a change the other side made to another column of the same row is kept.
+**Resolving without writing the loop yourself: `resolveConflicts(ws, conflicts, decisions, { validate?, message? })`.** When every answer is "my row", "their row" or "per column, mine or theirs", the library does it for you. In **one transaction per database**, with every file locked, it merges the source into the sandbox, checks that what conflicts now is exactly what `conflicts` describes, writes the decisions, checks every constraint again and commits (the decisions become the commit message: the audit trail). Then it calls `mergeBack` with your `validate`. Until that first commit nothing has changed in any database, whatever goes wrong. Decisions are JSON and are checked strictly first (exactly one per conflict, an allowed `take`, only differing columns, a choice for every column changed on both sides, no extra properties), so they may come from a UI or an LLM. A column not named follows its `defaultChoice`, so a change the other side made to another column of the same row is kept.
+
+**A decision holds only for the versions it was made on.** If the source or the sandbox changed since `readConflicts` (a decided row changed again, a new conflict appeared, one is gone), the call throws `WorkspaceOperationError` with `conflictsChanged: true` (`refusalOf` returns `"conflicts"`) and changes nothing: read the conflicts again and decide again. If nothing conflicts any more, `resolveConflicts(ws, [], [])` simply merges.
 
 ```ts
 const decisions: ConflictDecision[] = [
   { conflictId: 'catalog/products/{"id":3}', take: "columns", columns: { price_cents: "sandbox" } },   // my price, their name
   { conflictId: 'crm/customers/{"id":"cust-0006"}', take: "source" }
 ];
-await resolveConflicts(ws, conflicts, decisions, { validate });   // throws like mergeBack if refused again (the source moved): read again
+await resolveConflicts(ws, conflicts, decisions, { validate });   // conflictsChanged: true if the source moved: read again
 ```
 
 Use the loop below instead when an answer is neither side (a third value, a re-numbered key, merged duplicates) or must go through your domain objects.
 
 Values in a `RowConflict` are **JSON-encoded** like every preview row (a big integer is a decimal string, a BLOB `{ "$base64": … }`): decode them (`BigInt(s)`, `Buffer.from(b64, "base64")`) in your `setColumn` for such columns. A record with `conflicting: true` columns is "both changed the same cell"; `sandbox === null` or `source === null` is "one side deleted, the other changed"; `sandboxChange === "added" && sourceChange === "added"` is "both created the same key". Columns where only one side changed are listed too (with `conflicting: false`): the source's version keeps the source's ones, and **yours must be re-applied** if you keep your side, because step 3 replaced the whole row.
+
+**Always pass `conflicts` to that sync.** Without it, `default: "source"` also settles conflicts that appeared after you read them, and your edits to those rows are lost without a question.
 
 **The loop**, here with the products of the first mapping in 8.C (`Product`, `Money`, the `catalog` mapping; any domain works the same way):
 
@@ -578,9 +585,15 @@ export async function mergeResolvingInObjects(ws: Workspace, decide: Decide, att
     const conflicts = await readConflicts(ws, preview, "merge");
     const decisions = await decide(conflicts);                                                // 2. ask
 
-    await ws.syncFromSource({                                                                 // 3. take the source in
-      resolutions: Object.fromEntries(preview.instances.map((r) => [r.instanceId, { default: "source" as const }]))
-    });
+    try {
+      await ws.syncFromSource({                                                               // 3. take the source in
+        conflicts,                                                                            //    refused if anything else conflicts by now
+        resolutions: Object.fromEntries(preview.instances.map((r) => [r.instanceId, { default: "source" as const }]))
+      });
+    } catch (error) {
+      if (error instanceof WorkspaceOperationError && error.conflictsChanged && attempt < attempts) continue;   // read and ask again
+      throw error;
+    }
 
     const rows = (await ws.queryInstance("catalog", "SELECT id, name, price_cents, active FROM products")) as Record<string, unknown>[];
     const { roots, snapshot } = compose<{ product: Product[] }>(catalog, { products: rows });  // 4. fresh objects
@@ -661,7 +674,7 @@ const c = await compareRevisions(file, "develop", "feature/price-list", { includ
 await deleteBranch(file, "feature/price-list");                     // UNMERGED_WORK if commits or edits would be lost; { force: true } to lose them
 ```
 
-- **`listDatabases(folder)`** looks only in that folder, not in subfolders. Text files, stock SQLite files, empty files and lock files are left out. A damaged database or an unreadable file is in `problems` and hides nothing. It changes nothing.
+- **`listDatabases(folder)`** looks only in that folder, not in subfolders. Text files, stock SQLite files, empty files, lock files and compaction's temporary files (`<name>-gc-tmp`) are left out. A copy of a file that was cut short can still open as an older state and be listed: copy a database only when nothing has it open. A damaged database or an unreadable file is in `problems` and hides nothing. It changes nothing in the folder (on Linux and macOS it checks a database that is not in use through a hard link, or a copy, in the temporary folder, because DoltLite would create a lock file next to it).
 - **`listBranches(file, { prefix? })`** works while workspaces have the file attached. A sandbox made by this version is recognized whatever its prefix; one made by an older version only by `prefix` (default `ws-`).
 - **`createBranch`** starts at the *committed* tip: uncommitted edits of `from` are not copied. Names are ASCII; upper and lower case count as the same name.
 - **`renameBranch`** keeps commits, data and uncommitted edits. A connection of yours that is parked on the old name can still read, but its writes fail: close it first.
@@ -671,6 +684,24 @@ await deleteBranch(file, "feature/price-list");                     // UNMERGED_
 - **`compareRevisions(file, before, after, { tables?, includeRows?, limit?, offset? })`** compares two branches or commits of one file directly. `added` means "only in `after`"; swapping the two swaps additions and removals. Only committed data is compared. A sandbox may be a side. Without `includeRows` you get counts only; with it, at most `limit` rows per table (default 100, page with `offset`), each with `from_<col>` (before) and `to_<col>` (after) for the columns of both sides, `null` where a side does not have the column. It differs from `ws.diff`, which shows only what a sandbox changed since it was copied. The rows of a table named `stat` or `summary` cannot be listed (`rowsUnavailable: true`); its counts are right. After a change of a table's primary key (`primaryKeyChanged: true`) rows whose key changed count as removed and added again (in a table named `stat` or `summary`, all rows do). A renamed table is reported as `renamed` only when its columns stayed the same and no other removed table has the same columns; otherwise the old name is `removed` and the new one `added`.
 
 ---
+
+### 7.11 Surviving a crash of the driver: `JobProcess`
+
+A native crash of the driver ends the process it happens in, without an exception. **Applications must expect it.** Keep the database work in a child process with `doltlite-workspace/isolated`:
+
+```ts
+import { JobProcess, ProcessCrashedError } from "doltlite-workspace/isolated";
+
+const db = new JobProcess(new URL("./db-jobs.js", import.meta.url), { onCrash: (end) => log.error(end) });
+const result = await db.run("placeOrder", { sku: "saw", qty: 1 }, { jobId: request.id, retries: 2 });
+await db.close();
+```
+
+- `db-jobs.js` is your module; each function it exports is a job, called with `(input, { jobId, attempt })`. It opens, merges and destroys its own workspace and returns plain data.
+- `run(name, input, { jobId, retries })`: when the process ends during the job, the job is repeated in a new process up to `retries` times (default 0), then fails with `ProcessCrashedError` (code `PROCESS_CRASHED`, with `jobId`, `attempts`, `exitCode`, `signal` and `nativeCrash`). Errors the job throws keep their class and are not repeated.
+- **The process may have ended just after the merge.** Set `retries` only for a job that is safe to repeat. The recipe, tested with kills at 40 moments: name the sandbox after the `jobId`, delete what an earlier attempt left (`deleteSandboxes(file, [sandbox], { force: true })`), look for the `jobId` in a table `applied_jobs`, and insert it there in the same merge as the work. The full code is in `README.md`, "When the driver crashes".
+- A job over **several files** needs the job record of 7.4 instead of a clean start: a merge cut off between two files must be finished, never discarded.
+- One `JobProcess` runs its jobs together in one process, and a crash ends all of them. Create several (per file, per tenant) to separate them.
 
 ## 8. Connecting your own domain model
 
@@ -1202,6 +1233,14 @@ await ws.mergeBack();                                   // finishes: products "s
 - **Leftover sandboxes:** `listSandboxes` / `deleteSandboxes` (7.8).
 - **Deleting a database:** delete the file yourself when nothing has it open. `destroy`, `detachInstance` and `deleteSandboxes` delete only sandbox branches, never files or source branches.
 
+**Limits to plan for** (measured on one Windows laptop with driver 0.51.15; yours will differ):
+
+- **Live sandboxes:** keep fewer than about 100 per file. Every request rewrites the list of all branches and tags, so the file grows by about 120 KB per request with 100 live sandboxes and by about 1 MB with 900. `compactDatabase` takes it back: 2,000 abandoned sandboxes made a file of 2.1 GB, which compacted to 0.3 MB. Delete leftovers and compact regularly.
+- **Writer processes:** up to about 12 at the same time per file. With 24, some calls passed the default `busyTimeoutMs` of 5 seconds (they fail as `retryable`, nothing is lost).
+- **Columns:** a table with more than about 660 columns cannot show its conflicting rows (`previewMerge({ includeRows: true })` says "too many columns"), so only a resolution plan can settle them; from about 1,000 columns `diff` and `compareRevisions` cannot show rows either.
+- **The driver can crash, rarely:** DoltLite 0.51.15 (and 0.51.20) has a memory error that ends the whole process about once in several thousand request cycles (seen on Windows). No `try`/`catch` sees it. Every application must expect it: 7.11.
+- **Large values:** keep a BLOB to a few MB. Memory peaks at many times its size (1.8 GB for two 60 MB values), and changing any column of a row stores the whole row again.
+
 **Schema changes** (migrations) are ordinary changes: run your DDL through a workspace (`executeInstance`), save and merge it like data. A migration that must run once is made idempotent with a version table, all in one atomic string:
 
 ```ts
@@ -1221,7 +1260,7 @@ How schema changes merge:
 | added column A | added column A with a **different** definition | `schemaConflicts` (`"both branches add column 'note' with different definitions"`) |
 | created table T | created the identical table T with identical rows | clean |
 
-A schema conflict blocks both `mergeBack` and `syncFromSource`, and neither a plan nor `force` can resolve it. Resolve it in the sandbox: **undo your schema change** (`ALTER TABLE … DROP COLUMN note`; your other data changes stay), `saveWork`, merge (now clean, the source's definition wins), then `syncFromSource()` and redo your change differently (another column name) if you still need it. A merge that changes a primary key is refused the same way.
+(A table whose primary key changed on one side is a schema conflict too.) A schema conflict blocks both `mergeBack` and `syncFromSource`, and neither a plan nor `force` can resolve it. Resolve it in the sandbox: **undo your schema change** (`ALTER TABLE … DROP COLUMN note`; your other data changes stay), `saveWork`, merge (now clean, the source's definition wins), then `syncFromSource()` and redo your change differently (another column name) if you still need it. A merge that changes a primary key is refused the same way.
 
 **Concurrency and identity:** see 7.6. Set `committer` so history says who changed what. Do not rely on SQLite commit hooks to observe branch changes (ref moves fire none).
 
@@ -1282,6 +1321,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `partial` | `true` when some instances completed and others failed: the files are in different states. Do not discard; run the same call again. |
 | `problems` | For a `mergeBack` refused by its `validate` hook: the problems it returned. Empty otherwise. |
 | `timedOut` | `true` when `validate` ran past `validateTimeoutMs`. Nothing was committed; the same call can be tried again. |
+| `conflictsChanged` | `true` when `resolveConflicts`, or `syncFromSource` with `conflicts`, found other conflicts than the ones decided on. Nothing was changed; read the conflicts again (7.9). |
 
 | `code` | Meaning and what to do |
 |---|---|
@@ -1301,13 +1341,14 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, a file that is not a database at all, an in-memory or temp database, or one using `dolt_nonlocal_tables`. Raised by every call that opens a database file (`attachInstance`, `listSandboxes`, `deleteSandboxes`, `compactDatabase`, a standalone `DoltLiteInstance` with or without a branch), before the driver touches it; nothing is created next to the file. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot be guarded. Install the verified version or update the library. |
 | `FOLDER_NOT_FOUND` / `FILE_UNREADABLE` | `listDatabases`: the folder does not exist / the folder (or, in `problems`, one file) cannot be read. |
+| `PROCESS_CRASHED` | `JobProcess` (7.11): the child process ended during the job, usually by a crash of the driver. The files are intact; whether the job's work was merged is not known. Check, or make the job safe to repeat and set `retries`. |
 | `BRANCH_EXISTS` / `BRANCH_MISSING` | The new name is taken (upper and lower case count as the same) / the branch to rename or delete does not exist. |
 | `INVALID_BRANCH_NAME` | A new branch name is not valid (ASCII only, no spaces, at most 200 characters, ...) or starts with the sandbox prefix. |
 | `BRANCH_PROTECTED` | `main` and the database's default branch cannot be renamed or deleted. |
 | `BRANCH_IN_USE` | Live sandboxes were made from the branch, or a sandbox does not record its source. The message names them: end them first. |
 | `REVISION_MISSING` | `createBranch` or `compareRevisions` was given something that is neither a branch nor a full commit hash of the file. |
 | `SANDBOX_NOT_ALLOWED` | A branch call was given a sandbox. End sandboxes with `destroy`, `detachInstance` or `deleteSandboxes`. |
-| `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder, a branch name without the sandbox prefix for `deleteSandboxes`…). |
+| `INVALID_ARGUMENT` | A wrong argument (an option name the call does not know, such as `validat`; an empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder, a branch name without the sandbox prefix for `deleteSandboxes`…). |
 
 `retryable === true` (busy database): start the whole call again (section 6). A merge conflict or a `validate` refusal is not an error to retry as is: `reports` and `problems` tell you what to fix.
 
@@ -1317,6 +1358,9 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 
 | Symptom or question | Answer |
 |---|---|
+| `AUTOINCREMENT` ids have gaps, or differ from what I expected | DoltLite keeps one counter per **file**, shared by every branch and process. Ids stay unique across sandboxes, but they are not consecutive in one of them. |
+| `diff` or `compareRevisions` says `rowsUnavailable` | The table is, or was, called `stat` or `summary`: DoltLite cannot list its row changes. The counts are right. Prefer another table name. |
+| `compareRevisions` shows `schemaChanged` but no changed rows | DoltLite compares rows by the position of their columns, so a renamed or replaced column whose values are equal changes no row. |
 | `mergeBack` says `UNSAVED_WORK` | You forgot `saveWork`. |
 | `mergeBack` says `SOURCE_DIRTY` right after creating a database by hand | A never-committed file looks dirty from other branches. Use `createDatabase`, or commit once. |
 | My change isn't visible in the real database | Nothing is real until `mergeBack`. Check `ws.status()` and `ws.diff()`. |

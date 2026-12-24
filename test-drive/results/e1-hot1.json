@@ -1,0 +1,22 @@
+{
+ "done": 300,
+ "stats": {
+  "statusChecks": 28985,
+  "edit": 3217,
+  "peer": 1053,
+  "resolve": 901,
+  "resolvedConflicts": 94,
+  "sync": 766,
+  "merge": 1253,
+  "save": 805,
+  "refused": 91,
+  "withConflicts": 152,
+  "branch": 228,
+  "discard": 124,
+  "preview": 374,
+  "resume": 138,
+  "delbranch": 141,
+  "withViolations": 3
+ },
+ "failures": []
+}

@@ -53,7 +53,7 @@ export function generateSandboxName(prefix: string): string {
 
 /**
  * The sandbox branch name of a workspace: a custom name is used verbatim but must start with the prefix (D17).
- * DoltLite's own `invalid branch name` error for other violations passes through raw.
+ * A name DoltLite refuses for a reason not listed here (it accepts ASCII only) is refused when the first file is attached.
  */
 export function resolveSandboxName(options: { sandboxBranchName?: string | undefined; sandboxPrefix?: string | undefined }): {
   prefix: string;
@@ -65,5 +65,7 @@ export function resolveSandboxName(options: { sandboxBranchName?: string | undef
   if (typeof custom !== "string" || !custom.startsWith(prefix)) {
     throw new LibraryError("INVALID_SANDBOX_NAME", `The sandbox branch name "${String(custom)}" must start with the sandbox prefix "${prefix}".`);
   }
+  const violation = branchNameViolation(custom);
+  if (violation !== undefined) throw new LibraryError("INVALID_SANDBOX_NAME", `The sandbox branch name ${JSON.stringify(custom.slice(0, 60))} is not valid: ${violation}.`);
   return { prefix, name: custom };
 }

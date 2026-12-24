@@ -1,0 +1,87 @@
+{
+  "B1": {
+    "title": "Every kind of row conflict, every take",
+    "status": "PASS",
+    "seconds": 5.4,
+    "notes": {
+      "control": "expected row 7 with b='b0' -> CHECK FAILED: control",
+      "cases": "4 key shapes x 7 kinds x 3 takes (delete rows have no 'columns')",
+      "typedValueProblems": []
+    }
+  },
+  "B2": {
+    "title": "Only conflicting columns are touched",
+    "status": "PASS",
+    "seconds": 1,
+    "notes": {
+      "control": "columns expectation applied to a sandbox take -> CHECK FAILED: control",
+      "remark": "take 'sandbox'/'source' is whole-row (documented, announced in wholeRowLoses); 'columns' keeps both sides' independent edits"
+    }
+  },
+  "B3": {
+    "title": "The world moves during the decision",
+    "status": "PASS",
+    "seconds": 2.1,
+    "notes": {
+      "columns decision, newer price on the same row": "refused: WorkspaceOperationError conflicts resolveConflicts was refused: in \"d\" the conflicts changed since they were read ",
+      "sandbox decision, newer price on the same row": "refused: WorkspaceOperationError conflicts resolveConflicts was refused: in \"d\" the conflicts changed since they were read ",
+      "columns decision, newer edit of ANOTHER column (name)": "refused: WorkspaceOperationError conflicts resolveConflicts was refused: in \"d\" the conflicts changed since they were read ",
+      "new conflict on a row nobody decided (row 2)": "refused: WorkspaceOperationError conflicts resolveConflicts was refused: in \"d\" the conflicts changed since they were read ",
+      "peer deleted the row": "refused: WorkspaceOperationError conflicts resolveConflicts was refused: in \"d\" the conflicts changed since they were read ",
+      "peer reused the key for another record": "refused: WorkspaceOperationError conflicts resolveConflicts was refused: in \"d\" the conflicts changed since they were read ",
+      "source decision, newer price (control: nothing to lose)": "refused: WorkspaceOperationError conflicts resolveConflicts was refused: in \"d\" the conflicts changed since they were read ",
+      "control": "expected the old price 10 after a quiet resolution -> CHECK FAILED: control",
+      "move between internal sync and merge": "refused: conflicts",
+      "silentOverwrites": []
+    }
+  },
+  "B4": {
+    "title": "A resolution that breaks a rule",
+    "status": "PASS",
+    "seconds": 2.2,
+    "notes": {
+      "reduced": "a plain NOT NULL violation cannot be produced by any resolution (neither side can hold NULL in a NOT NULL column); tried as CHECK(a IS NOT NULL OR b IS NOT NULL)",
+      "check": "refused: other resolveConflicts failed on \"d\" during prepare: CHECK constraint failed: a<=b. No",
+      "check second": "source resolution landed: [{\"id\":1,\"a\":1,\"b\":2}]",
+      "unique": "refused: other resolveConflicts failed on \"d\" during prepare: UNIQUE constraint failed: p.b. No",
+      "unique second": "source resolution landed: [{\"id\":1,\"a\":0,\"b\":12},{\"id\":2,\"a\":0,\"b\":11}]",
+      "notnull_check": "refused: other resolveConflicts failed on \"d\" during prepare: CHECK constraint failed: a IS NOT",
+      "notnull_check second": "source resolution landed: [{\"id\":1,\"a\":3,\"b\":null}]",
+      "fk": "refused: other resolveConflicts failed on \"d\" during prepare: FOREIGN KEY constraint failed. No",
+      "fk second": "source resolution landed: [{\"id\":1,\"x\":3,\"y\":3}]",
+      "control": "expected main head to have changed -> CHECK FAILED: control",
+      "plan default sandbox": "refused: constraints mergeBack is blocked on d. Nothing was committed anywhere. Resolve with a resolu",
+      "force": "refused: constraints mergeBack is blocked on d. Nothing was committed anywhere. Resolve with a resolu",
+      "whole-table plan": "refused: constraints mergeBack is blocked on d. Nothing was committed anywhere. Resolve with a resolu",
+      "row plan": "refused: other mergeBack failed on \"d\" during prepare: UNIQUE constraint failed: p.sku. Nothing"
+    }
+  },
+  "B5": {
+    "title": "5,000 conflicts in 3 tables, mixed decisions",
+    "status": "PASS",
+    "seconds": 16.9,
+    "notes": {
+      "readSeconds": 0.32092050000000016,
+      "resolveSeconds": 16.0909908,
+      "control": "one expected row broken -> CHECK FAILED: t2 33"
+    }
+  },
+  "B6": {
+    "title": "Wrong decisions are refused and change nothing",
+    "status": "PASS",
+    "seconds": 0.8,
+    "notes": {
+      "wrongInputs": 25,
+      "control": "expected a changed state -> CHECK FAILED: control"
+    }
+  },
+  "B7": {
+    "title": "Whole-table and row plans and force give the B1 results",
+    "status": "PASS",
+    "seconds": 3.3,
+    "notes": {
+      "control": "source expectation against a sandbox plan -> CHECK FAILED: control",
+      "plans": 6
+    }
+  }
+}

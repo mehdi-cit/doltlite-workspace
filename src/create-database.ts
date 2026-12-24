@@ -4,6 +4,7 @@ import path from "node:path";
 import { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 import type { IDatabaseDriverAdapter } from "./adapter/types.js";
 import { LibraryError } from "./errors.js";
+import { checkOptionNames } from "./internal/options.js";
 import { fileLabel, rejectUnsupportedPath } from "./internal/paths.js";
 import { mutexFor } from "./internal/registry.js";
 
@@ -34,6 +35,8 @@ function removeQuietly(file: string): void {
  */
 export async function createDatabase(filePath: string, options: CreateDatabaseOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<string> {
   rejectUnsupportedPath(filePath);
+  checkOptionNames(options, ["schema", "commitMessage", "committer"]);
+  checkOptionNames(options.committer, ["name", "email"], "committer");
   if (options.schema !== undefined && typeof options.schema !== "string") throw new LibraryError("INVALID_ARGUMENT", "schema must be a string of SQL.");
   const hasSchema = typeof options.schema === "string" && options.schema.trim().length > 0;
   const message = options.commitMessage ?? (hasSchema ? "Initial schema" : "Create database");

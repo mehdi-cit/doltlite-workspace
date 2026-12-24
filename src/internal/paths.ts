@@ -7,6 +7,8 @@ const MEMORY = /(^:memory:$)|(:memory:)|(mode=memory)/i;
 /** The shared refusals for a caller-supplied database path: not a string, in-memory or temp, or a `file:` URI. */
 export function rejectUnsupportedPath(input: string): void {
   if (typeof input !== "string") throw new LibraryError("INVALID_ARGUMENT", "A database path must be a string.");
+  // the driver ends a path at the first NUL, so it would open or create a file with another name
+  if (input.includes("\0")) throw new LibraryError("INVALID_ARGUMENT", "A database path must not contain a NUL character.");
   if (input === "" || MEMORY.test(input)) {
     throw new LibraryError("UNSUPPORTED_DATABASE", "In-memory and temporary databases are not supported.");
   }

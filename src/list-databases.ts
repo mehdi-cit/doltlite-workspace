@@ -1,5 +1,6 @@
 // Find the DoltLite database files of a folder. Reads only: a file is recognized by its first bytes and then opened read-only.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { doltliteAdapter, readHeader } from "./adapter/doltlite-adapter.js";
 import type { IDatabaseDriverAdapter } from "./adapter/types.js";
@@ -30,6 +31,35 @@ export interface DatabaseListing {
 /** createDatabase builds under this name first: such a file is not finished, or was left by a killed process. */
 const HALF_BUILT = /\.creating-[0-9a-f]{8}$/;
 
+/** compactDatabase (dolt_gc) writes the new file under this name next to the database, and a killed process can leave it behind. */
+const COMPACTING = "-gc-tmp";
+
+/**
+ * Check a database without leaving a trace in its folder. On Linux and macOS DoltLite creates the lock file ".<name>-lock" even for a
+ * read-only connection, and deleting it afterwards could take it from another process that has just started to use it. So a
+ * database without a lock file is opened through a second name in a temporary folder: a hard link, or a copy where links do not work.
+ */
+async function checkDatabase(file: string, hasLockFile: boolean, adapter: IDatabaseDriverAdapter): Promise<void> {
+  const check = (target: string) => readFile(target, adapter, (conn, canonical) => readBranchState(conn, canonical, {}));
+  if (hasLockFile || process.platform === "win32") {
+    await check(file);
+    return;
+  }
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "doltlite-workspace-"));
+  try {
+    const other = path.join(temp, "database");
+    const real = fs.realpathSync.native(file); // a link in the folder: link to the file itself
+    try {
+      fs.linkSync(real, other);
+    } catch {
+      fs.copyFileSync(real, other, fs.constants.COPYFILE_FICLONE); // another file system, or links are not permitted
+    }
+    await check(other);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+}
+
 export async function listDatabases(folderPath: string, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<DatabaseListing> {
   if (typeof folderPath !== "string" || folderPath.length === 0) throw new LibraryError("INVALID_ARGUMENT", "A folder path must be a non-empty string.");
   const absolute = path.resolve(folderPath);
@@ -48,6 +78,7 @@ export async function listDatabases(folderPath: string, adapter: IDatabaseDriver
   const out: DatabaseListing = { databases: [], problems: [] };
   for (const name of names) {
     if (HALF_BUILT.test(name)) continue;
+    if (name.endsWith(COMPACTING) && present.has(name.slice(0, -COMPACTING.length))) continue;
     if (name.startsWith(".") && name.endsWith("-lock") && present.has(name.slice(1, -"-lock".length))) continue; // a database's lock sidecar
     const file: DatabaseFile = { name, path: path.join(folder, name) };
     const unreadable = (code: string | undefined) => out.problems.push({ ...file, code: "FILE_UNREADABLE", message: `${fileLabel(name)} cannot be read (${code ?? "unknown error"}).` });
@@ -63,7 +94,7 @@ export async function listDatabases(folderPath: string, adapter: IDatabaseDriver
     if (header === "" && fs.statSync(file.path, { throwIfNoEntry: false })?.size !== 0) { unreadable(undefined); continue; }
     if (!header.startsWith("CTLD")) continue;
     try {
-      await readFile(file.path, adapter, (conn, canonical) => readBranchState(conn, canonical, {}));
+      await checkDatabase(file.path, present.has(`.${name}-lock`), adapter);
       out.databases.push(file);
     } catch (e) {
       if (isRetryable(e)) out.databases.push(file); // busy: it is a database, in use right now

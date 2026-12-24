@@ -1,5 +1,6 @@
 // GUIDE.md is the one self-contained document for app builders, so it must stay true. This file (1) checks that it names every
 // public name and error code, and (2) runs the flows it teaches, written the way the guide writes them.
+import { readConflicts as libraryReadConflicts } from "../../src/conflicts.js";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "../support/t.js";
@@ -550,7 +551,15 @@ async function mergeResolvingInObjects(ws: Workspace, decide: Decide, attempts =
     const preview = await ws.previewMerge({ includeRows: true, rowLimit: 1000 });
     const conflicts = readConflicts(preview, "merge", () => ["id"]);
     const decisions = await decide(conflicts);
-    await ws.syncFromSource({ resolutions: Object.fromEntries(preview.instances.map((r) => [r.instanceId, { default: "source" as const }])) });
+    try {
+      await ws.syncFromSource({
+        conflicts: await libraryReadConflicts(ws, preview),
+        resolutions: Object.fromEntries(preview.instances.map((r) => [r.instanceId, { default: "source" as const }]))
+      });
+    } catch (error) {
+      if (error instanceof WorkspaceOperationError && error.conflictsChanged && attempt < attempts) continue;
+      throw error;
+    }
     const found = (await ws.queryInstance("catalog", "SELECT id, name, price_cents, active FROM products")) as Record<string, unknown>[];
     const { roots, snapshot } = compose<{ product: GProduct[] }>(gcatalog, { products: found });
     conflicts.forEach((c, i) => applyDecision(roots.product, c, decisions[i] ?? { take: "theirs" }));

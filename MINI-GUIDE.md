@@ -228,6 +228,7 @@ async function merge(ws: Workspace, validate: MergeValidator): Promise<InstanceO
 **Testing your partial-merge handling (tests only).** `setFaultHook(ws, hook)` calls `hook(point)` at each point of the merge engine; throw where the failure should happen. `beforeCommit:<instanceId>` makes that instance's commit fail while the others go on, which is a real partial merge when another instance committed first; `afterPrepare:<instanceId>` and `afterCommit:<instanceId>` abort the whole call like a crash. Remove it with `setFaultHook(ws, undefined)`; never use it in production code.
 
 ```ts
+await ws.saveWork("before the test");              // mergeBack refuses unsaved edits
 setFaultHook(ws, (point) => { if (point === "beforeCommit:orders") throw new Error("injected"); });
 const e = await ws.mergeBack().catch((x) => x);   // WorkspaceOperationError, partial: true
 setFaultHook(ws, undefined);
@@ -343,10 +344,10 @@ The fix is an edit, not a decision: rename yours (a new SKU) or delete yours, sa
 
 ## 9. Resolving conflicts: two paths
 
-The decision format (JSON, so a UI or an LLM can produce it; exported as the type `ConflictDecision`):
+The decision format (JSON, so a UI or an LLM can produce it). The package exports this type as `ConflictDecision`; do not declare it again:
 
 ```ts
-type ConflictDecision =
+export type ConflictDecision =
   | { conflictId: string; take: "sandbox" }                                         // my whole row
   | { conflictId: string; take: "source" }                                          // their whole row
   | { conflictId: string; take: "columns"; columns: Record<string, "sandbox" | "source"> };   // per column
@@ -386,12 +387,12 @@ const outcomes = await resolveConflicts(ws, conflicts, [
 What it does, in order:
 
 1. **Checks the decisions strictly** (they may come from an LLM): exactly one per conflict, no unknown or duplicate `conflictId`, a `take` from that conflict's `allowedResolutions`, only that conflict's differing columns, `"sandbox"`/`"source"` only, a choice for every column whose `defaultChoice` is `null`, no extra properties. Any problem is `LibraryError` `INVALID_ARGUMENT` and **nothing is changed**.
-2. `syncFromSource` with `"source"` for every instance that has conflicts: the sandbox now holds main's current data, all your non-conflicting work, and main's version of each conflicting row.
-3. Writes each decision's final row by primary key, with parameters, as **one atomic `executeBatch` per database**: `"source"` leaves main's row; `"sandbox"` restores yours (or deletes it); `"columns"` starts from main's row and copies the columns chosen as `"sandbox"` (a column not named follows its `defaultChoice`, so a change main made to another column is kept).
-4. `saveWork("resolve N conflict(s): <conflictId=take; ...>")` (or your `message`): the decisions are the audit trail.
-5. `mergeBack({ validate })`, and returns its outcomes. If main moved again in between, it throws like `mergeBack`: read the conflicts again and ask again (do not loop on the user's behalf).
+2. In **one transaction per database**, with every file locked: merges main into the sandbox and checks that what conflicts now is **exactly** what you decided on. If main or the sandbox moved on, it throws with `conflictsChanged: true` (`refusalOf`: `"conflicts"`) and **nothing is changed**: read the conflicts again and ask again.
+3. In the same transaction, writes each decision and checks every constraint again: `"source"` leaves main's row; `"sandbox"` restores yours (or deletes it); `"columns"` starts from main's row and copies the columns chosen as `"sandbox"` (a column not named follows its `defaultChoice`, so a change main made to another column is kept).
+4. Commits with the message `resolve N conflict(s): <conflictId=take; ...>` (or your `message`): the decisions are the audit trail.
+5. `mergeBack({ validate })`, and returns its outcomes. If that is refused, the decisions stay saved in the sandbox and main is unchanged.
 
-After it, drop every cached object graph or snapshot (the sync changed the sandbox, section 11). You can tell the paths apart in main's history: Path B adds `Merge main into ws-...` and the `resolve ...` commit before the final merge; Path A does not. For an answer that is neither side (a third value, a re-numbered key, merged duplicates), write it yourself after step 2 with the same pattern (sync with `"source"`, write the final rows, save, merge).
+After it, drop every cached object graph or snapshot (the sync changed the sandbox, section 11). You can tell the paths apart in main's history: Path B adds the `resolve ...` commit before the final merge; Path A does not. For an answer that is neither side (a third value, a re-numbered key, merged duplicates), write it yourself: `syncFromSource({ conflicts, resolutions: { <instance>: { default: "source" } } })` (always pass `conflicts`, so that a conflict nobody saw is refused instead of settled), write the final rows, save, merge.
 
 ---
 
@@ -410,11 +411,12 @@ After it, drop every cached object graph or snapshot (the sync changed the sandb
 
 `doltlite-workspace/mapper` turns rows into your own TypeScript objects and back into a minimal change set: inserts, updates of **only the changed columns**, deletes, always keyed by primary key. It knows nothing about workspaces (rows in, statements out).
 
-**The cycle for every edit:**
+**The cycle for every edit** (`catalog` is the mapping declared below; `known` lists rows hidden from this view, `[]` when there are none, section 12):
 
 ```ts
 // 1. read the rows the view needs (from the sandbox) and compose objects
-const rows = { products: (await ws.queryInstance("products", "SELECT id, sku, name, category_id, price_cents, stock, active FROM products ORDER BY id")) as Row[] };
+const rows = { products: (await ws.queryInstance("products", "SELECT id, sku, name, category_id, price_cents, stock, active FROM products ORDER BY id")) as Row[],
+  categories: (await ws.queryInstance("products", "SELECT id, name FROM categories ORDER BY id")) as Row[] };   // every source the mapping names, even if empty
 const { roots, snapshot } = compose<{ product: Product[] }>(catalog, rows);
 // 2. change the objects with ordinary code
 roots.product.find((p) => p.id === 3)!.priceCents = 999;
@@ -715,6 +717,7 @@ Library refusals are `LibraryError` with a `code`. Multi-instance calls (`mergeB
 | `TRANSACTION_CONTROL_NOT_ALLOWED` | No `BEGIN`/`COMMIT`: use `executeBatch`. |
 | `NOT_ALLOWED_IN_WORKSPACE` | The guard refused a statement. |
 | `FOLDER_NOT_FOUND` / `FILE_UNREADABLE` | `listDatabases`: the folder does not exist / the folder (or, in `problems`, one file) cannot be read. |
+| `PROCESS_CRASHED` | `JobProcess` of `doltlite-workspace/isolated`: the child process ended during the job (the driver can crash natively, rarely, and no `try`/`catch` sees it). An application that must stay up runs its database work this way: `README.md`, "When the driver crashes". |
 | `BRANCH_EXISTS` / `BRANCH_MISSING` | The new name is taken (upper and lower case count as the same) / the branch to rename or delete does not exist. |
 | `INVALID_BRANCH_NAME` | A new branch name is not valid (ASCII only, no spaces, at most 200 characters, ...) or starts with the sandbox prefix. |
 | `BRANCH_PROTECTED` | `main` and the database's default branch cannot be renamed or deleted. |

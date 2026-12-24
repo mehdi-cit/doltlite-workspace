@@ -54,6 +54,26 @@ try {
   db.prepare("SELECT dolt_commit('-Am', 'seed')").get();
   db.close();
 
+  // doltlite-workspace/isolated: a job in the installed package's child process, ended once in the middle (Node only)
+  const isolated = `
+if (process.versions.bun === undefined) {
+  const { JobProcess } = await import("doltlite-workspace/isolated");
+  const jobs = new JobProcess(require("node:url").pathToFileURL(require("node:path").resolve("jobs.mjs")));
+  const answer = await jobs.run("work", process.argv[2], { retries: 1 });
+  await jobs.close();
+  if (answer.attempt !== 2 || answer.branch !== "main") throw new Error("isolated check failed " + JSON.stringify(answer));
+}`;
+  const jobModule = `
+import { Workspace } from "doltlite-workspace";
+export async function work(file, { attempt }) {
+  if (attempt === 1) process.kill(process.pid, "SIGKILL");
+  const ws = new Workspace({ defaultSourceBranch: "main" });
+  await ws.attachInstance("a", file);
+  const [status] = await ws.status();
+  await ws.destroy();
+  return { attempt, branch: status.sourceBranch };
+}`;
+
   const scripts = {
     commonjs: {
       file: "check.cjs",
@@ -80,7 +100,7 @@ probe(require("doltlite-workspace/mapper"));
   const hints = enableHints(ws);
   if (JSON.stringify(await hints.conflictHints()) !== "[]") throw new Error("hints should be empty");
   hints.stop();
-  await ws.destroy();
+  await ws.destroy();${isolated}
   console.log("OK commonjs " + JSON.stringify(status[0].sourceBranch));
 })().catch((e) => { console.error(e); process.exit(1); });`
     },
@@ -107,6 +127,8 @@ const hints = enableHints(ws);
 if (JSON.stringify(await hints.conflictHints()) !== "[]") throw new Error("hints should be empty");
 hints.stop();
 await ws.destroy();
+const { createRequire } = await import("node:module");
+const require = createRequire(import.meta.url);${isolated}
 console.log("OK esm " + JSON.stringify(status[0].sourceBranch));`
     }
   };
@@ -122,6 +144,7 @@ console.log("OK esm " + JSON.stringify(status[0].sourceBranch));`
     // the packed library plus the driver (a folder install is linked, so its bundled prebuilt addon is used as is)
     npm(["install", "--no-audit", "--no-fund", "--loglevel=error", tarball, driverDir], dir);
     fs.writeFileSync(path.join(dir, script.file), script.body);
+    fs.writeFileSync(path.join(dir, "jobs.mjs"), jobModule);
     for (const rt of runtimes) {
       // a fresh copy of the fixture per run: the check leaves no branch behind, but never share state between runs
       const copy = path.join(dir, `fixture-${rt.name.split(" ")[0]}.db`);

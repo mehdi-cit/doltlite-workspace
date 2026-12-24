@@ -1,4 +1,5 @@
 // Public types of spec sections 5 and 6.6. Adapter types live in adapter/types.ts.
+import type { RowConflict } from "./ops/conflict-records.js";
 
 export interface WorkspaceOptions {
   defaultSourceBranch?: string;
@@ -55,7 +56,15 @@ export interface MergeBackOptions {
    */
   validateTimeoutMs?: number;
 }
-export interface SyncOptions { force?: boolean; resolutions?: ResolutionPlan }
+export interface SyncOptions {
+  force?: boolean;
+  resolutions?: ResolutionPlan;
+  /**
+   * The conflicts the resolutions were decided on (from readConflicts). When what conflicts now is anything else (a changed version, a new
+   * conflict, one that is gone), the call throws WorkspaceOperationError with `conflictsChanged: true` and changes nothing.
+   */
+  conflicts?: readonly RowConflict[];
+}
 
 export interface ConflictReport {
   instanceId: string;
@@ -126,6 +135,8 @@ export interface InstanceDiff {
     name: string;
     diffType: string;
     primaryKeyChanged?: boolean;
+    /** With `includeRows`: DoltLite cannot list the rows of a table with this name ("stat" or "summary"). */
+    rowsUnavailable?: boolean;
     /** Added to the spec shape: true on entries that describe uncommitted changes (DiffOptions.includeUncommitted). */
     uncommitted?: boolean;
     stat?: Record<string, number>;

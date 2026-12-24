@@ -2,7 +2,7 @@
 // Reads only. Ranges are bound parameters and table names go through quoteIdent (D32).
 import type { Conn } from "../internal/connection.js";
 import { toJsonValue } from "../internal/json.js";
-import { quoteIdent } from "../internal/sql.js";
+import { hasNoRowDiff, quoteIdent } from "../internal/sql.js";
 
 export type RowKeys = Map<string, Record<string, unknown>>;
 
@@ -35,11 +35,13 @@ function keysOf(rows: Record<string, unknown>[], pkCols: string[]): RowKeys {
 
 /** Keys of the rows changed in a range, e.g. `main...ws-other` (committed work). */
 export async function changedKeysInRange(conn: Conn, table: string, pkCols: string[], range: string): Promise<RowKeys> {
+  if (hasNoRowDiff(table)) return new Map(); // no row detail
   return keysOf(await conn.all(`SELECT * FROM ${quoteIdent("dolt_diff_" + table)}(?)`, [range]), pkCols);
 }
 
 /** Keys of the rows changed but not committed on the connection's branch (to_commit = WORKING). */
 export async function changedKeysWorking(conn: Conn, table: string, pkCols: string[]): Promise<RowKeys> {
+  if (hasNoRowDiff(table)) return new Map(); // no row detail
   return keysOf(await conn.all(`SELECT * FROM ${quoteIdent("dolt_diff_" + table)} WHERE to_commit = ?`, ["WORKING"]), pkCols);
 }
 

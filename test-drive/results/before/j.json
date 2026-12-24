@@ -1,0 +1,57 @@
+{
+  "J1": {
+    "title": "A real aggregate: orders, lines, tags, customers, products, a category tree",
+    "status": "PASS",
+    "seconds": 1.5,
+    "notes": {
+      "change set": {
+        "inserts": 5,
+        "updates": 4,
+        "deletes": 2
+      },
+      "control": "expected 3 updates instead of 4: CHECK FAILED: control",
+      "statements": 11,
+      "reloaded rows equal the edited graph": true
+    }
+  },
+  "J2": {
+    "title": "1,000 seeded random graphs with random edits",
+    "status": "PASS",
+    "seconds": 858.3,
+    "notes": {
+      "control": "seed 1 with one extra order row: orders: 4 vs 5 rows",
+      "tally": {
+        "seeds": 1000,
+        "edits": 4499,
+        "inserts": 1761,
+        "updates": 1042,
+        "deletes": 1384
+      }
+    }
+  },
+  "J3": {
+    "title": "Two people edit one aggregate: mapper merge and mergeBack agree",
+    "status": "PASS",
+    "seconds": 2.6,
+    "notes": {
+      "merged counts": {
+        "inserts": 1,
+        "updates": 1,
+        "deletes": 0
+      },
+      "mapper merge of the two edits": "ChangeSetConflictError",
+      "control": "expected NoConflict: CHECK FAILED: control",
+      "mergeBack of the second edit": "conflicts"
+    }
+  },
+  "J4": {
+    "title": "Partial loads: hidden orders are never changed or deleted, new ids avoid them",
+    "status": "PASS",
+    "seconds": 0.6,
+    "notes": {
+      "id without known": 4,
+      "new id with known": 6,
+      "control": "expected id 4 (a collision with hidden order 4): CHECK FAILED: control"
+    }
+  }
+}

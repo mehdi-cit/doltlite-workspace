@@ -1,6 +1,7 @@
 // The shared prepare / decide / commit engine of mergeBack, previewMerge, syncFromSource and previewSync
 // (spec 6.3, 6.4; D3, D14, D18, D20, D24, D27, D29). The two directions differ only where spec 6.4 says so.
-import { LibraryError, WorkspaceOperationError, failedOutcome, isRetryable } from "../errors.js";
+import { LibraryError, WorkspaceOperationError, annotateError, failedOutcome, isRetryable } from "../errors.js";
+import { breathe } from "../internal/breathe.js";
 import { Conn } from "../internal/connection.js";
 import { lockFiles, notify, runWhileHolding } from "../internal/registry.js";
 import { isCommitHash } from "../internal/sql.js";
@@ -10,11 +11,12 @@ import { normalizeRow } from "../internal/json.js";
 import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
 import type { ConflictReport, InstanceOutcome, MergePreview, MergeValidationView, MergeValidator, ResolutionPlan } from "../types.js";
 import { isClean, readConflictReport } from "./report.js";
-import { applyResolutions, readTriggers, validatePlan, type Direction } from "./resolve.js";
+import type { ConflictDecision, RowConflict } from "./conflict-records.js";
+import { applyDecisions, applyResolutions, conflictsMatch, readTriggers, validatePlan, type Direction } from "./resolve.js";
 import { checkParameterCount, checkParams } from "./query.js";
 
 export interface EngineOptions {
-  operation: "mergeBack" | "previewMerge" | "syncFromSource" | "previewSync";
+  operation: "mergeBack" | "previewMerge" | "syncFromSource" | "previewSync" | "resolveConflicts";
   direction: Direction;
   preview: boolean;
   force: boolean;
@@ -24,6 +26,12 @@ export interface EngineOptions {
   hook?: FailureHook | undefined;
   validate?: MergeValidator | undefined;
   validateTimeoutMs?: number | undefined;
+  /** The conflicts the caller decided on: when what conflicts now is anything else, the call is refused and nothing changes. */
+  known?: readonly RowConflict[] | undefined;
+  /** One decision per known conflict, by conflictId (resolveConflicts). */
+  decisions?: ReadonlyMap<string, ConflictDecision> | undefined;
+  /** The commit message where decisions were applied. */
+  message?: string | undefined;
 }
 
 export interface EngineResult {
@@ -104,7 +112,7 @@ async function preChecks(slots: Slot[], back: boolean): Promise<void> {
     const { uncommitted, sourceDirty } = await conn.enqueue(async () => ({
       uncommitted: Number(await conn.scalar("SELECT count(*) FROM dolt_status")),
       sourceDirty: Number(await conn.scalar("SELECT dirty FROM dolt_branches WHERE name = ?", [s.source])) === 1
-    }));
+    })).catch((e: unknown) => { throw e instanceof LibraryError ? e : annotateError(e, s.inst.id); });
     s.sourceDirty = sourceDirty;
     if (uncommitted > 0) unsaved.push(s);
     if (back && sourceDirty) dirty.push(s);
@@ -122,6 +130,7 @@ async function preChecks(slots: Slot[], back: boolean): Promise<void> {
 }
 
 async function openTarget(slot: Slot, back: boolean): Promise<Conn> {
+  await breathe(); // opening a connection is synchronous work too
   const inst = slot.inst;
   if (!back) {
     const conn = inst.connection();
@@ -142,7 +151,9 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
   const hook = opts.hook;
 
   // ---- prepare phase ------------------------------------------------------------------------------------------
-  for (const slot of slots) {
+  // in path order, whatever the attach order: two processes with the same files must never wait for each other's write locks
+  for (const slot of [...slots].sort((a, b) => (a.inst.filePath < b.inst.filePath ? -1 : 1))) {
+    const known = opts.known?.filter((c) => c.instanceId === slot.inst.id);
     try {
       const conn = await openTarget(slot, back);
       slot.target = conn;
@@ -155,8 +166,9 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
       const ahead = Number(await conn.scalar("SELECT count(*) FROM dolt_log(?)", [back ? `${slot.source}..${slot.sandbox}` : `${slot.sandbox}..${slot.source}`]));
       if (ahead === 0) {
         conn.rollback();
-        slot.state = "skipped"; // idempotent: already contained
         slot.report = emptyReport(slot);
+        if (known !== undefined && known.length > 0) throw changedError(slots, slot, opts.operation);
+        slot.state = "skipped"; // idempotent: already contained
         continue;
       }
       const headBefore = await conn.scalar("SELECT dolt_hashof('HEAD')");
@@ -177,13 +189,32 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
         hook?.(`afterPrepare:${slot.inst.id}`);
         continue;
       }
+      // a primary key that differs is one too: a preview returns it, a merge fails with the driver's reason and the report
+      const changedKey = mergeError instanceof Error ? /cannot merge because table '(.+)' has different primary keys/.exec(mergeError.message) : null;
+      if (changedKey !== null) {
+        conn.rollback();
+        slot.report = { ...emptyReport(slot), schemaConflicts: [{ table: changedKey[1] as string, description: (mergeError as Error).message }] };
+        slot.state = opts.preview ? "prepared" : "failed";
+        if (!opts.preview) throw failureError(slots, slot, mergeError, opts.operation, [slot.report]);
+        hook?.(`afterPrepare:${slot.inst.id}`);
+        continue;
+      }
       if (mergeError !== undefined && !conn.isTransaction) throw mergeError; // transaction gone: a real failure
       const headAfter = mergeError === undefined && conn.isTransaction ? await conn.scalar("SELECT dolt_hashof('HEAD')") : headBefore;
       if (headAfter !== headBefore) return await fastForwardedAbort(slots, slot, opts.operation);
       if (!back) await assertNoNonlocalRules(conn, slot);
       const base = { instanceId: slot.inst.id, sourceBranch: slot.source, sandboxBranch: slot.sandbox, sourceDirty: slot.sourceDirty };
       // an error that explains itself by conflicts, schema conflicts or violations is expected; any other error is a real failure
-      if (mergeError !== undefined && isClean(await readConflictReport(conn, base))) throw mergeError;
+      const found = await readConflictReport(conn, base);
+      if (mergeError !== undefined && isClean(found)) throw mergeError;
+      // decisions hold only for the versions they were made on; a schema conflict or a violation blocks the merge below in any case
+      if (known !== undefined && found.schemaConflicts.length === 0 && found.constraintViolations.length === 0) {
+        if (!(await conflictsMatch(conn, slot.inst.id, opts.direction, known))) {
+          slot.report = found;
+          throw changedError(slots, slot, opts.operation);
+        }
+        if (opts.decisions !== undefined && known.length > 0) await applyDecisions(conn, slot.inst.id, opts.direction, opts.decisions);
+      }
       await applyResolutions(conn, slot.inst.id, opts.direction, opts.force, opts.resolutions?.[slot.inst.id], triggersBefore);
       const report = await readConflictReport(conn, base, opts.includeRows ? opts.rowLimit : undefined);
       slot.report = report;
@@ -221,6 +252,7 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
       for (const s of slots) s.target?.rollback();
       throw timeoutError(slots, reports, opts.operation, opts.validateTimeoutMs as number);
     }
+    if (result.value !== undefined && result.value !== null && !Array.isArray(result.value)) throw new LibraryError("INVALID_ARGUMENT", "validate must return an array of problems, or nothing. Nothing was committed.");
     const problems = [...(result.value ?? [])].map(String);
     if (problems.length > 0) {
       for (const s of slots) s.target?.rollback();
@@ -239,7 +271,9 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
     try {
       hook?.(`beforeCommit:${slot.inst.id}`);
       await conn.scalar("SELECT dolt_add('-A')");
-      const value = await conn.scalar("SELECT dolt_commit('-m', ?)", [`Merge ${slot.other} into ${slot.into}`]);
+      const value = await conn.scalar("SELECT dolt_commit('-m', ?)", [
+        opts.message !== undefined && opts.known?.some((c) => c.instanceId === slot.inst.id) === true ? opts.message : `Merge ${slot.other} into ${slot.into}`
+      ]);
       if (conn.isTransaction) await conn.commit(); // close the empty transaction dolt_commit opened (D27)
       slot.state = "done";
       outcomes.push(isCommitHash(value) ? { instanceId: slot.inst.id, status: "succeeded", commitHash: value } : { instanceId: slot.inst.id, status: "succeeded", detail: String(value) });
@@ -277,6 +311,17 @@ async function withTimeLimit<T>(work: () => Promise<T>, limitMs: number | undefi
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** What conflicts now is not what the caller decided on. */
+function changedError(slots: Slot[], changed: Slot, operation: string): WorkspaceOperationError {
+  for (const s of slots) s.target?.rollback();
+  const message = "the conflicts changed since they were read";
+  const outcomes: InstanceOutcome[] = slots.map((s) =>
+    s === changed ? { instanceId: s.inst.id, status: "failed", detail: message, error: { message, retryable: false } } : skippedOutcome(s, "not changed: another instance is blocked")
+  );
+  const reports = slots.map((s) => s.report).filter((r): r is ConflictReport => r !== undefined);
+  return new WorkspaceOperationError(operation, `${operation} was refused: in "${changed.inst.id}" ${message} (the source or the sandbox moved on). Nothing was changed anywhere. Read the conflicts again and decide again.`, outcomes, reports, [], false, true);
 }
 
 function timeoutError(slots: Slot[], reports: ConflictReport[], operation: string, limitMs: number): WorkspaceOperationError {
@@ -348,14 +393,14 @@ async function fastForwardedAbort(slots: Slot[], moved: Slot, operation: string)
   throw new WorkspaceOperationError(operation, `Instance "${moved.inst.id}" fast-forwarded during prepare (its merge is already durable). The other instances were rolled back. Run the call again.`, outcomes);
 }
 
-function failureError(slots: Slot[], failed: Slot, error: unknown, operation: string): WorkspaceOperationError {
+function failureError(slots: Slot[], failed: Slot, error: unknown, operation: string, reports: ConflictReport[] = []): WorkspaceOperationError {
   const outcomes: InstanceOutcome[] = slots.map((s) => {
     if (s === failed) return failedOutcome(s.inst.id, error, "failed during prepare");
     return skippedOutcome(s, s.state === "prepared" ? "rolled back: another instance failed" : s.state === "skipped" ? "already merged" : "not attempted: another instance failed");
   });
   for (const s of slots) s.target?.rollback();
   const raw = error instanceof Error ? error.message : String(error);
-  return new WorkspaceOperationError(operation, `${operation} failed on "${failed.inst.id}" during prepare: ${raw}${isRetryable(error) ? " (retryable: restart the whole call)" : ""}. Nothing was committed.`, outcomes);
+  return new WorkspaceOperationError(operation, `${operation} failed on "${failed.inst.id}" during prepare: ${raw}${isRetryable(error) ? " (retryable: restart the whole call)" : ""}. Nothing was committed.`, outcomes, reports);
 }
 
 function conflictError(slots: Slot[], blocked: Slot[], reports: ConflictReport[], operation: string): WorkspaceOperationError {

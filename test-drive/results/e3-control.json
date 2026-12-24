@@ -1,0 +1,563 @@
+{
+ "stats": {
+  "seeds": 0,
+  "batches": 12,
+  "calls": 31,
+  "retryable": 0,
+  "nonFirstOrder": 0,
+  "mergesOk": 12,
+  "mergesRefused": 4
+ },
+ "failures": [
+  {
+   "seed": 0,
+   "message": "Error: [serial] no serial order explains [{\"op\":\"sync\",\"w\":0,\"force\":false},{\"op\":\"sync\",\"w\":2,\"force\":false}] results UNSAVED_WORK other Instance(s) with uncommitted sandbox changes: d0. Run saveWork first.,ok\n0,1: [outcome] sync: model \"UNSAVED_WORK\" library \"ok\"\n1,0: [outcome] sync: model \"UNSAVED_WORK\" library \"ok\"\n    at file:///C:/Code/test/test-drive/e-conc.mjs:70:25",
+   "history": [
+    {
+     "concurrent": [
+      {
+       "op": "edit",
+       "w": 0,
+       "f": 0,
+       "edits": [
+        {
+         "table": "ti",
+         "kind": "upd",
+         "key": [
+          1
+         ],
+         "set": {
+          "a": "ü",
+          "c": null
+         }
+        }
+       ],
+       "save": false
+      },
+      {
+       "op": "merge",
+       "w": 1,
+       "force": false
+      },
+      {
+       "op": "merge",
+       "w": 2,
+       "force": false
+      }
+     ]
+    },
+    {
+     "concurrent": [
+      {
+       "op": "merge",
+       "w": 0,
+       "force": true
+      },
+      {
+       "op": "merge",
+       "w": 1,
+       "force": false
+      },
+      {
+       "op": "preview",
+       "w": 2
+      }
+     ]
+    },
+    {
+     "op": "edit",
+     "w": 2,
+     "f": 0,
+     "edits": [
+      {
+       "table": "ti",
+       "kind": "upd",
+       "key": [
+        3
+       ],
+       "set": {
+        "a": ""
+       }
+      },
+      {
+       "table": "ti",
+       "kind": "ins",
+       "key": [
+        1
+       ],
+       "row": {
+        "id": 1,
+        "a": "ü",
+        "b": null,
+        "c": "0"
+       }
+      },
+      {
+       "table": "ti",
+       "kind": "upd",
+       "key": [
+        4
+       ],
+       "set": {
+        "c": null
+       }
+      }
+     ],
+     "save": false
+    },
+    {
+     "concurrent": [
+      {
+       "op": "edit",
+       "w": 1,
+       "f": 0,
+       "edits": [
+        {
+         "table": "ti",
+         "kind": "upd",
+         "key": [
+          3
+         ],
+         "set": {
+          "a": "",
+          "b": 2
+         }
+        },
+        {
+         "table": "ti",
+         "kind": "ins",
+         "key": [
+          1
+         ],
+         "row": {
+          "id": 1,
+          "a": "x",
+          "b": null,
+          "c": 0
+         }
+        }
+       ],
+       "save": true
+      },
+      {
+       "op": "sync",
+       "w": 0,
+       "force": true
+      },
+      {
+       "op": "merge",
+       "w": 2,
+       "force": false
+      }
+     ]
+    },
+    {
+     "op": "peer",
+     "f": 1,
+     "branch": "main",
+     "edits": [
+      {
+       "table": "ti",
+       "kind": "del",
+       "key": [
+        3
+       ]
+      }
+     ]
+    },
+    {
+     "concurrent": [
+      {
+       "op": "sync",
+       "w": 0,
+       "force": false
+      },
+      {
+       "op": "sync",
+       "w": 2,
+       "force": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "seed": 1,
+   "message": "Error: [serial] no serial order explains [{\"op\":\"preview\",\"w\":2},{\"op\":\"merge\",\"w\":0,\"force\":false},{\"op\":\"merge\",\"w\":1,\"force\":false}] results ok,UNSAVED_WORK other Instance(s) with uncommitted sandbox changes: d0. Run saveWork first.,ok\n0,1,2: [data] data of d0 main.ti: model [] library [\"[1,\\\"z\\\",0,0]\",\"[2,null,0,\\\"s\\\"]\",\"[3,\\\"x\\\",null,\\\"0\\\"]\",\"[4,\\\"y\\\",2,\\\"s\\\"]\"]\n0,2,1: [data] data of d0 main.ti: model [] library [\"[1,\\\"z\\\",0,0]\",\"[2,null,0,\\\"s\\\"]\",\"[3,\\\"x\\\",null,\\\"0\\\"]\",\"[4,\\\"y\\\",2,\\\"s\\\"]\"]\n1,0,2: [data] data of d0 main.ti: model [] library [\"[1,\\\"z\\\",0,0]\",\"[2,null,0,\\\"s\\\"]\",\"[3,\\\"x\\\",null,\\\"0\\\"]\",\"[4,\\\"y\\\",2,\\\"s\\\"]\"]\n1,2,0: [data] data of d0 main.ti: model [] library [\"[1,\\\"z\\\",0,0]\",\"[2,null,0,\\\"s\\\"]\",\"[3,\\\"x\\\",null,\\\"0\\\"]\",\"[4,\\\"y\\\",2,\\\"s\\\"]\"]\n2,0,1: [data] data of d0 main.ti: model [] library [\"[1,\\\"z\\\",0,0]\",\"[2,null,0,\\\"s\\\"]\",\"[3,\\\"x\\\",null,\\\"0\\\"]\",\"[4,\\\"y\\\",2,\\\"s\\\"]\"]\n2,1,0: [data] data of d0 main.ti: model [] library [\"[1,\\\"z\\\",0,0]\",\"[2,null,0,\\\"s\\\"]\",\"[3,\\\"x\\\",null,\\\"0\\\"]\",\"[4,\\\"y\\\",2,\\\"s\\\"]\"]\n    at file:///C:/Code/test/test-drive/e-conc.mjs:70:25",
+   "history": [
+    {
+     "op": "edit",
+     "w": 2,
+     "f": 0,
+     "edits": [
+      {
+       "table": "tr",
+       "kind": "upd",
+       "key": [
+        "p",
+        2
+       ],
+       "set": {
+        "c": 0
+       }
+      }
+     ],
+     "save": true
+    },
+    {
+     "op": "edit",
+     "w": 2,
+     "f": 0,
+     "edits": [
+      {
+       "table": "tr",
+       "kind": "rekey",
+       "key": [
+        "p",
+        1
+       ],
+       "to": [
+        "p",
+        2
+       ]
+      }
+     ],
+     "save": false
+    },
+    {
+     "op": "edit",
+     "w": 0,
+     "f": 0,
+     "edits": [
+      {
+       "table": "tr",
+       "kind": "upd",
+       "key": [
+        "p",
+        2
+       ],
+       "set": {
+        "c": "0"
+       }
+      }
+     ],
+     "save": false
+    },
+    {
+     "concurrent": [
+      {
+       "op": "save",
+       "w": 1
+      },
+      {
+       "op": "merge",
+       "w": 2,
+       "force": true
+      }
+     ]
+    },
+    {
+     "concurrent": [
+      {
+       "op": "merge",
+       "w": 1,
+       "force": false
+      },
+      {
+       "op": "merge",
+       "w": 2,
+       "force": false
+      }
+     ]
+    },
+    {
+     "concurrent": [
+      {
+       "op": "merge",
+       "w": 0,
+       "force": true
+      },
+      {
+       "op": "save",
+       "w": 1
+      }
+     ]
+    },
+    {
+     "op": "edit",
+     "w": 2,
+     "f": 0,
+     "edits": [
+      {
+       "table": "ti",
+       "kind": "upd",
+       "key": [
+        3
+       ],
+       "set": {
+        "c": "0",
+        "a": "x"
+       }
+      },
+      {
+       "table": "ti",
+       "kind": "rekey",
+       "key": [
+        2
+       ],
+       "to": [
+        4
+       ]
+      },
+      {
+       "table": "ti",
+       "kind": "ins",
+       "key": [
+        3
+       ],
+       "row": {
+        "id": 3,
+        "a": "ü",
+        "b": null,
+        "c": "0"
+       }
+      },
+      {
+       "table": "ti",
+       "kind": "upd",
+       "key": [
+        3
+       ],
+       "set": {
+        "c": "0"
+       }
+      }
+     ],
+     "save": true
+    },
+    {
+     "concurrent": [
+      {
+       "op": "preview",
+       "w": 2
+      },
+      {
+       "op": "merge",
+       "w": 0,
+       "force": false
+      },
+      {
+       "op": "merge",
+       "w": 1,
+       "force": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "seed": 2,
+   "message": "Error: [serial] no serial order explains [{\"op\":\"merge\",\"w\":0,\"force\":true},{\"op\":\"edit\",\"w\":1,\"f\":0,\"edits\":[{\"table\":\"tt\",\"kind\":\"upd\",\"key\":[\"é x\"],\"set\":{\"b\":0,\"a\":\"\"}}],\"save\":true},{\"op\":\"save\",\"w\":2}] results UNSAVED_WORK other Instance(s) with uncommitted sandbox changes: d0. Run saveWork first.,ok,ok\n0,1,2: [data] data of d0 main.tt: model [] library [\"[\\\"K1\\\",\\\"x\\\",1]\",\"[\\\"k1\\\",\\\"y\\\",3]\",\"[\\\"é x\\\",\\\"x\\\",0]\"]\n0,2,1: [data] data of d0 main.tt: model [] library [\"[\\\"K1\\\",\\\"x\\\",1]\",\"[\\\"k1\\\",\\\"y\\\",3]\",\"[\\\"é x\\\",\\\"x\\\",0]\"]\n1,0,2: [data] data of d0 main.tt: model [] library [\"[\\\"K1\\\",\\\"x\\\",1]\",\"[\\\"k1\\\",\\\"y\\\",3]\",\"[\\\"é x\\\",\\\"x\\\",0]\"]\n1,2,0: [data] data of d0 main.tt: model [] library [\"[\\\"K1\\\",\\\"x\\\",1]\",\"[\\\"k1\\\",\\\"y\\\",3]\",\"[\\\"é x\\\",\\\"x\\\",0]\"]\n2,0,1: [data] data of d0 main.tt: model [] library [\"[\\\"K1\\\",\\\"x\\\",1]\",\"[\\\"k1\\\",\\\"y\\\",3]\",\"[\\\"é x\\\",\\\"x\\\",0]\"]\n2,1,0: [data] data of d0 main.tt: model [] library [\"[\\\"K1\\\",\\\"x\\\",1]\",\"[\\\"k1\\\",\\\"y\\\",3]\",\"[\\\"é x\\\",\\\"x\\\",0]\"]\n    at file:///C:/Code/test/test-drive/e-conc.mjs:70:25",
+   "history": [
+    {
+     "op": "peer",
+     "f": 0,
+     "branch": "main",
+     "edits": [
+      {
+       "table": "tr",
+       "kind": "upd",
+       "key": [
+        "p",
+        1
+       ],
+       "set": {
+        "a": null
+       }
+      }
+     ]
+    },
+    {
+     "concurrent": [
+      {
+       "op": "merge",
+       "w": 2,
+       "force": true
+      },
+      {
+       "op": "merge",
+       "w": 0,
+       "force": false
+      }
+     ]
+    },
+    {
+     "op": "edit",
+     "w": 1,
+     "f": 0,
+     "edits": [
+      {
+       "table": "tt",
+       "kind": "ins",
+       "key": [
+        "K1"
+       ],
+       "row": {
+        "k": "K1",
+        "a": "x",
+        "b": 0
+       }
+      }
+     ],
+     "save": true
+    },
+    {
+     "op": "peer",
+     "f": 0,
+     "branch": "main",
+     "edits": [
+      {
+       "table": "tr",
+       "kind": "del",
+       "key": [
+        "p",
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "concurrent": [
+      {
+       "op": "merge",
+       "w": 2,
+       "force": false
+      },
+      {
+       "op": "merge",
+       "w": 1,
+       "force": false
+      },
+      {
+       "op": "edit",
+       "w": 0,
+       "f": 0,
+       "edits": [
+        {
+         "table": "tr",
+         "kind": "del",
+         "key": [
+          "p",
+          1
+         ]
+        }
+       ],
+       "save": true
+      }
+     ]
+    },
+    {
+     "concurrent": [
+      {
+       "op": "edit",
+       "w": 2,
+       "f": 0,
+       "edits": [
+        {
+         "table": "tr",
+         "kind": "ins",
+         "key": [
+          "q",
+          1
+         ],
+         "row": {
+          "x": "q",
+          "y": 1,
+          "a": null,
+          "c": 0
+         }
+        }
+       ],
+       "save": true
+      },
+      {
+       "op": "edit",
+       "w": 1,
+       "f": 0,
+       "edits": [
+        {
+         "table": "tr",
+         "kind": "upd",
+         "key": [
+          "p",
+          1
+         ],
+         "set": {
+          "a": "x",
+          "c": null
+         }
+        }
+       ],
+       "save": false
+      },
+      {
+       "op": "sync",
+       "w": 0,
+       "force": true
+      }
+     ]
+    },
+    {
+     "op": "edit",
+     "w": 2,
+     "f": 0,
+     "edits": [
+      {
+       "table": "tt",
+       "kind": "upd",
+       "key": [
+        "é x"
+       ],
+       "set": {
+        "b": 2
+       }
+      }
+     ],
+     "save": false
+    },
+    {
+     "concurrent": [
+      {
+       "op": "merge",
+       "w": 0,
+       "force": true
+      },
+      {
+       "op": "edit",
+       "w": 1,
+       "f": 0,
+       "edits": [
+        {
+         "table": "tt",
+         "kind": "upd",
+         "key": [
+          "é x"
+         ],
+         "set": {
+          "b": 0,
+          "a": ""
+         }
+        }
+       ],
+       "save": true
+      },
+      {
+       "op": "save",
+       "w": 2
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

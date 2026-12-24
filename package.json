@@ -15,6 +15,11 @@
       "import": "./dist/hints/index.js",
       "default": "./dist/hints/index.js"
     },
+    "./isolated": {
+      "types": "./dist/isolated/index.d.ts",
+      "import": "./dist/isolated/index.js",
+      "default": "./dist/isolated/index.js"
+    },
     "./mapper": {
       "types": "./dist/mapper/index.d.ts",
       "import": "./dist/mapper/index.js",
@@ -25,6 +30,9 @@
     "*": {
       "hints": [
         "dist/hints/index.d.ts"
+      ],
+      "isolated": [
+        "dist/isolated/index.d.ts"
       ],
       "mapper": [
         "dist/mapper/index.d.ts"

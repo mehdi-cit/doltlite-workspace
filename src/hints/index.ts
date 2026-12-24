@@ -1,5 +1,7 @@
 // The optional hints module, "doltlite-workspace/hints" (spec section 8; D16, D17, D19, D24, D41).
 // Advisory only: hints never block anything. previewMerge and mergeBack stay the authority (D3, D14).
+import { checkOptionNames } from "../internal/options.js";
+import { MAX_BUSY_TIMEOUT_MS } from "../internal/sql.js";
 import { LibraryError, annotateError } from "../errors.js";
 import { Conn } from "../internal/connection.js";
 import { subscribe } from "../internal/registry.js";
@@ -141,7 +143,8 @@ class HintsImpl implements Hints {
 
   watch(options: { intervalMs: number }): void {
     const ms = options?.intervalMs;
-    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 10) throw new LibraryError("INVALID_ARGUMENT", "watch needs intervalMs of at least 10.");
+    // setInterval turns anything above its 32-bit limit into 1 ms
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 10 || ms > MAX_BUSY_TIMEOUT_MS) throw new LibraryError("INVALID_ARGUMENT", `watch needs intervalMs from 10 to ${MAX_BUSY_TIMEOUT_MS}.`);
     this.stopped = false;
     if (this.timer !== undefined) clearInterval(this.timer);
     this.signatures.clear();
@@ -241,5 +244,6 @@ function sorted(hints: ConflictHint[]): ConflictHint[] {
  */
 export function enableHints(workspace: Workspace, options: HintsOptions = {}): Hints {
   if (typeof workspace?.allInstances !== "function") throw new LibraryError("INVALID_ARGUMENT", "enableHints needs a Workspace.");
+  checkOptionNames(options, ["includeUncommitted"]);
   return new HintsImpl(workspace, options.includeUncommitted === true);
 }

@@ -27,7 +27,8 @@ export const LIBRARY_ERROR_CODES = [
   "BRANCH_IN_USE",
   "INVALID_BRANCH_NAME",
   "REVISION_MISSING",
-  "SANDBOX_NOT_ALLOWED"
+  "SANDBOX_NOT_ALLOWED",
+  "PROCESS_CRASHED"
 ] as const;
 
 export type LibraryErrorCode = (typeof LIBRARY_ERROR_CODES)[number];
@@ -134,8 +135,13 @@ export class WorkspaceOperationError extends Error {
   readonly problems: string[];
   /** True for a mergeBack aborted because its `validate` hook ran past `validateTimeoutMs`. Nothing was committed; it can be tried again. */
   readonly timedOut: boolean;
+  /**
+   * True when a call was given conflicts (resolveConflicts, or syncFromSource with `conflicts`) and what conflicts now is something else,
+   * because the source or the sandbox moved on. Nothing was changed: read the conflicts again.
+   */
+  readonly conflictsChanged: boolean;
 
-  constructor(operation: string, message: string, outcomes: InstanceOutcome[], reports: ConflictReport[] = [], problems: string[] = [], timedOut = false) {
+  constructor(operation: string, message: string, outcomes: InstanceOutcome[], reports: ConflictReport[] = [], problems: string[] = [], timedOut = false, conflictsChanged = false) {
     super(message);
     this.name = "WorkspaceOperationError";
     this.operation = operation;
@@ -144,10 +150,11 @@ export class WorkspaceOperationError extends Error {
     this.partial = outcomes.some((o) => o.status === "succeeded") && outcomes.some((o) => o.status === "failed");
     this.problems = problems;
     this.timedOut = timedOut;
+    this.conflictsChanged = conflictsChanged;
   }
 
   /** JSON form without `cause`. */
-  toJSON(): { name: string; message: string; operation: string; partial: boolean; outcomes: InstanceOutcome[]; reports: ConflictReport[]; problems: string[]; timedOut?: true } {
-    return { name: this.name, message: this.message, operation: this.operation, partial: this.partial, outcomes: this.outcomes, reports: this.reports, problems: this.problems, ...(this.timedOut ? { timedOut: true as const } : {}) };
+  toJSON(): { name: string; message: string; operation: string; partial: boolean; outcomes: InstanceOutcome[]; reports: ConflictReport[]; problems: string[]; timedOut?: true; conflictsChanged?: true } {
+    return { name: this.name, message: this.message, operation: this.operation, partial: this.partial, outcomes: this.outcomes, reports: this.reports, problems: this.problems, ...(this.timedOut ? { timedOut: true as const } : {}), ...(this.conflictsChanged ? { conflictsChanged: true as const } : {}) };
   }
 }

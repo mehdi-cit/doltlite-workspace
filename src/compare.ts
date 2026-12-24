@@ -4,10 +4,11 @@ import { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 import type { IDatabaseDriverAdapter } from "./adapter/types.js";
 import { readBranchState, resolveRevision } from "./branches.js";
 import { LibraryError } from "./errors.js";
-import type { Conn, Row } from "./internal/connection.js";
+import type { Conn } from "./internal/connection.js";
 import { type OpenAtCommit, readFile } from "./internal/file-access.js";
-import { toJsonValue } from "./internal/json.js";
-import { assertNonNegativeInt, quoteIdent } from "./internal/sql.js";
+import { checkOptionNames, checkTableList } from "./internal/options.js";
+import { differingRows } from "./internal/row-diff.js";
+import { assertNonNegativeInt, hasNoRowDiff, quoteIdent } from "./internal/sql.js";
 import { DEFAULT_DIFF_LIMIT } from "./ops/diff.js";
 
 export interface CompareOptions {
@@ -31,6 +32,7 @@ export interface TableComparison {
   change: CompareChange;
   rowsAdded: number;
   rowsRemoved: number;
+  /** DoltLite compares rows by the position of their columns, so replacing or renaming a column whose values stay equal changes no row: see `schemaChanged`. */
   rowsModified: number;
   schemaChanged: boolean;
   /** The primary key differs, so rows whose key changed count as removed and added again. In a table named "stat" or "summary" all rows do. */
@@ -60,16 +62,14 @@ export interface RevisionComparison {
   schema: SchemaComparison[];
 }
 
-/** DoltLite's table functions dolt_diff_stat and dolt_diff_summary hide the row diff of tables with these names. */
-const SHADOWED = new Set(["stat", "summary"]);
 /** Views and triggers are stored in this system table; they are reported in `schema` instead. */
 const SCHEMAS_TABLE = "dolt_schemas";
 
 const CHANGES: Record<string, CompareChange> = { added: "added", dropped: "removed", modified: "modified", renamed: "renamed" };
 
 export async function compareRevisions(filePath: string, before: string, after: string, options: CompareOptions = {}, adapter: IDatabaseDriverAdapter = doltliteAdapter): Promise<RevisionComparison> {
-  if (typeof options !== "object" || options === null) throw new LibraryError("INVALID_ARGUMENT", "options must be an object.");
-  if (options.tables !== undefined && !(Array.isArray(options.tables) && options.tables.every((t) => typeof t === "string"))) throw new LibraryError("INVALID_ARGUMENT", "tables must be an array of table names.");
+  checkOptionNames(options, ["tables", "includeRows", "limit", "offset"]);
+  checkTableList(options.tables);
   const limit = options.limit === undefined ? DEFAULT_DIFF_LIMIT : assertNonNegativeInt(options.limit, "limit");
   const offset = options.offset === undefined ? 0 : assertNonNegativeInt(options.offset, "offset");
   return readFile(filePath, adapter, async (conn, canonical, openAt) => {
@@ -83,31 +83,11 @@ export async function compareRevisions(filePath: string, before: string, after: 
     const tables = wanted === undefined ? all : all.filter((t) => wanted.has(t.name) || (t.previousName !== undefined && wanted.has(t.previousName)));
     if (options.includeRows === true) {
       for (const t of tables) {
-        if (SHADOWED.has(t.name.toLowerCase())) { t.rowsUnavailable = true; continue; }
+        if (hasNoRowDiff(t.name) || (t.previousName !== undefined && hasNoRowDiff(t.previousName))) { t.rowsUnavailable = true; continue; }
         t.rows = await differingRows(openAt, t, from, to, limit, offset);
       }
     }
     return { before: { revision: before, commit: from }, after: { revision: after, commit: to }, identical: all.length === 0 && schema.length === 0, tables, schema };
-  });
-}
-
-/**
- * The differing rows with the columns of both sides. dolt_diff_<table> shows only the columns the table has on the commit its connection
- * is open at, so it is read once per side and the two results are joined. Both list the same rows in the same order; that is checked,
- * because a wrong pair would be a wrong answer.
- */
-async function differingRows(openAt: OpenAtCommit, t: TableComparison, from: string, to: string, limit: number, offset: number): Promise<unknown[]> {
-  const read = async (commit: string, name: string) =>
-    (await openAt(commit).all(`SELECT * FROM ${quoteIdent("dolt_diff_" + name)}(?, ?) LIMIT ? OFFSET ?`, [from, to, limit, offset])).map((r) => toJsonValue(r) as Row);
-  if (t.change === "added") return read(to, t.name);
-  const old = await read(from, t.previousName ?? t.name);
-  if (t.change === "removed") return old;
-  const now = await read(to, t.name);
-  const samePair = (a: Row, b: Row) => Object.keys(a).every((k) => !(k in b) || JSON.stringify(a[k]) === JSON.stringify(b[k]));
-  return old.map((a, i) => {
-    const b = now[i];
-    if (b === undefined || old.length !== now.length || !samePair(a, b)) throw new Error(`The rows of table "${t.name}" could not be matched between the two sides.`);
-    return { ...a, ...b };
   });
 }
 
@@ -131,7 +111,7 @@ async function tableChanges(conn: Conn, openAt: OpenAtCommit, from: string, to: 
   // on a side that has the table (the default branch may have dropped it). A shadowed table has no row diff: all its rows count
   for (const name of stats.keys()) {
     const total = async (commit: string) => Number(await openAt(commit).scalar(`SELECT count(*) FROM ${quoteIdent(name)}`));
-    const counts = new Map<string, number>(SHADOWED.has(name.toLowerCase())
+    const counts = new Map<string, number>(hasNoRowDiff(name)
       ? [["added", await total(to)], ["removed", await total(from)]]
       : (await openAt(to).all(`SELECT diff_type, count(*) AS n FROM ${quoteIdent("dolt_diff_" + name)}(?, ?) GROUP BY diff_type`, [from, to])).map((r) => [String(r.diff_type), Number(r.n)]));
     out.push({ name, change: "modified", rowsAdded: counts.get("added") ?? 0, rowsRemoved: counts.get("removed") ?? 0, rowsModified: counts.get("modified") ?? 0, schemaChanged: true, primaryKeyChanged: true });

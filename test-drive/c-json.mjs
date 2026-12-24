@@ -1,0 +1,14 @@
+// Section C was run as separate child scripts, not through the runner; this writes results/c.json from their outputs.
+import fs from "node:fs";
+const s = (title, status, notes) => ({ title, status, notes });
+fs.writeFileSync(new URL("./results/c.json", import.meta.url), JSON.stringify({
+  _about: "assembled by test-drive/c-json.mjs from child script outputs (c-c1.mjs ... c-c6.mjs); not written by the lib.mjs runner",
+  C1: s("Large tables", "PASS", { sizes: "100k, 300k, 1M, 3M rows with 10,000 edits (with and without an index up to 1M); 1k and 100k edits at 300k", mergeMs: "163, 479, 1522, 1736", previewMs: "154, 484, 1487, 1619", peakRssMb: "142, 197, 252, 324 (682 at 100k edits)", control: "expected sum off by one: CHECK FAILED" }),
+  C2: s("Many sandboxes", "PASS", { sizes: "1, 100, 300, 900, 2000 sandboxes; 50 resumed; 300 open at once", attachMs: "20, 41, 35, 40, 65", fileMb: "0.3, 5.3, 37, 303, 1459", deleteAllMs: "16, 417, 1492, 6483, 23853", listSandboxesMs: "4, 28, 29, 77, 195", openWorkspace: "1 handle and 0.3 to 0.8 MB rss each", control: "expected count plus one: CHECK FAILED", issue: "C-2" }),
+  C3: s("Long history", "PASS", { sizes: "100, 1000, 3000, 10000 commits (made with the bare driver)", statusBehindMs: "5, 48, 113, 394", statusMs: "2, 7, 23, 87", mergeUnsyncedMs: "27, 73, 141, 459", fileMb: "1.2, 10, 31, 104 (compacted 69)", other: "attach, compare, deleteBranch, log flat or under 110 ms", control: "expected synced value plus one: CHECK FAILED" }),
+  C4: s("Endurance", "PASS", { minutes: 10, iterations: 2902, sampling: "every 10 s, first 120 s dropped", slopePerMinute: "rss +0.29 MB, heapUsed +0.024 MB, external 0, handles 0 (flat at 195)", compactions: "14, none refused (so no connection left open)", iterationRate: "about 6 per second at the start, 3 at the end (history growth)", control: "BREAK=model: CHECK FAILED; BREAK=leak: compactDatabase FILE_IN_USE with 20 connections and handles rose", notCovered: "hints watch(), agentView()" }),
+  C5: s("Wide and heavy data", "PASS", { sizes: "blobs 5, 20, 60 MB; texts 100 KB, 1 MB, 10 MB; 50, 200 columns (1000 fails for diff rows); 15, 150, 600 tables", control: "one expected hash changed: CHECK FAILED", issue: "C-3, remark C-4" }),
+  C6: s("Writer storm", "PASS", { processes: "3, 6, 12, 24, each 40 merges", landed: "120, 240, 480, 960 of the same", busyErrors: "0, 0, 0, 63", worstRoundMs: "982, 2207, 6996, 17660", control: "invented acknowledged id: CHECK FAILED" }),
+  C7: s("A slow reader", "NOT RUN", { why: "section stopped on the coordinator's request; c-c7.mjs and c-c7r.mjs written, never executed" }),
+  C8: s("Conflict volume", "NOT RUN", { why: "section stopped on the coordinator's request; c-c8.mjs written, never executed. The README times (30,000: 4.6 s, 100,000: 21 s) are unchecked" })
+}, null, 2) + "\n");

@@ -1,0 +1,60 @@
+{
+  "F1": {
+    "title": "A month of feature branches",
+    "status": "PASS",
+    "seconds": 2.4,
+    "notes": {
+      "control": "F1 rowsModified of develop -> feature 3: wrong expectation made the check FAIL as it must: CHECK FAILED: rowsModified of develop -> feature 3",
+      "branches": 11
+    }
+  },
+  "F2": {
+    "title": "Release and hot fix",
+    "status": "PASS",
+    "seconds": 0.6,
+    "notes": {
+      "control": "F2 rowsModified release -> main: wrong expectation made the check FAIL as it must: CHECK FAILED: rowsModified release -> main"
+    }
+  },
+  "F3": {
+    "title": "Housekeeping by someone else",
+    "status": "PASS",
+    "seconds": 19,
+    "notes": {
+      "processes": "0:{\"ok\":true,\"worker\":0,\"retries\":0} | 0:{\"ok\":true,\"worker\":1,\"retries\":0} | 0:{\"ok\":true,\"worker\":2,\"retries\":0} | 0:{\"ok\":true,\"done\":40,\"retries\":0}",
+      "control": "F3 name of worker 1 rows: wrong expectation made the check FAIL as it must: CHECK FAILED: name of worker 1 rows"
+    }
+  },
+  "F4": {
+    "title": "A messy folder",
+    "status": "FAIL",
+    "seconds": 1.5,
+    "notes": {
+      "created_files": 61,
+      "problems": "cut-04.db:NOT_A_DOLTLITE_DATABASE",
+      "control": "F4 database count: wrong expectation made the check FAIL as it must: CHECK FAILED: database count",
+      "failed_checks": 3
+    },
+    "detail": "Error: CHECK FAILED: exactly the healthy databases are listed: CHECK FAILED: exactly the healthy databases are listed /   expected [\"a.b.c.db\",\"copy of db-01.db\",\"db-01.db\",\"db-02-copy.db\",\"db-02.db\",\"db-03.db\",\"db-04.db\",\"db-05.db\",\"db-06.db\",\"db-07.db\",\"db-08.db\",\"db-09.db\",\"db-10.db\",\"db-11.db\",\"db-12.db\",\"locked-01.db\",\"locked-02.db\",\"spaces here.db\",\"ünïcode-名前.db\"] ; a second listing gives the same: CHECK FAILED: a second listing gives the same /   expected [\"a.b.c.db\",\"copy of db-01.db\",\"db-01.db\",\"db-02-copy.db\",\"db-02.db\",\"db-03.db\",\"db-04.db\",\"db-05.db\",\"db-06.db\",\"db-07.db\",\"db-08.db\",\"db-09.db\",\"db-10.db\",\"db-11.db\",\"db-12.db\",\"locked-01.db\",\"locked-02.db\",\"spaces here.db\",\"ünïcode-名前.db\"] ; the damaged databases are in problems: CHECK FAILED: the damaged databases are in problems /   expected [\"cut-01.db\",\"cut-02.db\",\"cut-03.db\",\"cut-04.db\"]\n    at Object.fn (file:///C:/Code/test/test-drive/f.mjs:237:27)\n    at async main (file:///C:/Code/test/test-drive/lib.mjs:72:11)\n    at async file:///C:/Code/test/test-drive/f.mjs:298:1"
+  },
+  "F5": {
+    "title": "Names",
+    "status": "PASS",
+    "seconds": 2.9,
+    "notes": {
+      "accepted_ok": 8,
+      "uncertain_outcomes": {
+        "WS-abc": "refused INVALID_BRANCH_NAME",
+        "semi;colon": "accepted and usable",
+        "quote\"s": "accepted and usable",
+        "--force": "refused INVALID_BRANCH_NAME",
+        "-D": "refused INVALID_BRANCH_NAME",
+        "doltlite-workspace/source/abc": "accepted and usable",
+        "0123456789abcdef0123456789abcdef01234567": "refused INVALID_BRANCH_NAME",
+        "a..b": "refused INVALID_BRANCH_NAME",
+        "trailing/": "refused INVALID_BRANCH_NAME"
+      },
+      "control": "F5 branch names: wrong expectation made the check FAIL as it must: CHECK FAILED: branch names"
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "G1": {
+    "title": "Order entry over three files with validate rules, 5 clients",
+    "status": "PASS",
+    "seconds": 162.4,
+    "notes": {
+      "orders": "60 placed, 33 accepted, 27 must be refused",
+      "inProcess": "{\"merged\":35,\"conflicts\":31,\"rules\":103}",
+      "control": "CHECK FAILED: stock of product 1",
+      "processes": "{\"rules\":107,\"merged\":33,\"conflicts\":19}"
+    }
+  },
+  "G2": {
+    "title": "One file of four is the problem",
+    "status": "PASS",
+    "seconds": 38.3,
+    "notes": {
+      "cases": 28,
+      "control": "CHECK FAILED: a branch moved",
+      "reportsForFile2": [
+        "conflict in file2: mergeBack: WorkspaceOperationError/conflicts named=i2 retryable=false: mergeBack is blocked on i2. Nothing was committed anywhere. Resolve with a resolutions plan, force: true (data conflicts only), or fix the data and save again.",
+        "conflict in file2: syncFromSource: WorkspaceOperationError/conflicts named=i2 retryable=false: syncFromSource is blocked on i2. Nothing was committed anywhere. Resolve with a resolutions plan, force: true (data conflicts only), or fix the data and save again.",
+        "dirty source in file2: mergeBack: SOURCE_DIRTY/other named=i2 retryable=false: The source branch has uncommitted changes in: i2 (staging). Whoever owns those edits must commit or discard them first.",
+        "dirty source in file2: previewMerge: SOURCE_DIRTY/other named=i2 retryable=false: The source branch has uncommitted changes in: i2 (staging). Whoever owns those edits must commit or discard them first.",
+        "write lock in file2: mergeBack: WorkspaceOperationError/other named=i2 retryable=true: mergeBack failed on \"i2\" during prepare: database is locked (retryable: restart the whole call). Nothing was committed.",
+        "write lock in file2: previewMerge: WorkspaceOperationError/other named=i2 retryable=true: previewMerge failed on \"i2\" during prepare: database is locked (retryable: restart the whole call). Nothing was committed.",
+        "read lock in file0: mergeBack succeeded (a reader does not block)",
+        "read lock in file1: mergeBack succeeded (a reader does not block)",
+        "read lock in file2: mergeBack succeeded (a reader does not block)",
+        "read lock in file3: mergeBack succeeded (a reader does not block)",
+        "write lock in another process in file2: mergeBack: WorkspaceOperationError/other named=i2 retryable=true: mergeBack failed on \"i2\" during prepare: database is locked (retryable: restart the whole call). Nothing was committed.",
+        "write lock in another process in file2: previewMerge: WorkspaceOperationError/other named=i2 retryable=true: previewMerge failed on \"i2\" during prepare: database is locked (retryable: restart the whole call). Nothing was committed.",
+        "missing source branch in file2: mergeBack: WorkspaceOperationError/other named=i2 retryable=false: mergeBack failed on \"i2\" during prepare: branch or revision \"staging\" not found. Nothing was committed.",
+        "missing source branch in file2: previewMerge: WorkspaceOperationError/other named=i2 retryable=false: previewMerge failed on \"i2\" during prepare: branch or revision \"staging\" not found. Nothing was committed.",
+        "missing source branch in file2: syncFromSource: WorkspaceOperationError/other named=i2 retryable=false: syncFromSource failed on \"i2\" during prepare: invalid dolt_log revision: ws-sisra6p5..staging. Nothing was committed.",
+        "unique violation in file2: mergeBack: WorkspaceOperationError/constraints named=i2 retryable=false: mergeBack is blocked on i2. Nothing was committed anywhere. Resolve with a resolutions plan, force: true (data conflicts only), or fix the data and save again.",
+        "unique violation in file2: syncFromSource: WorkspaceOperationError/constraints named=i2 retryable=false: syncFromSource is blocked on i2. Nothing was committed anywhere. Resolve with a resolutions plan, force: true (data conflicts only), or fix the data and save again."
+      ]
+    }
+  },
+  "G3": {
+    "title": "The slow rule, 100 times each",
+    "status": "PASS",
+    "seconds": 76.8,
+    "notes": {
+      "outcomes": "{\"slow -> timeout\":100,\"never ending -> timeout\":100,\"blocking -> timeout\":100,\"blocking then throws -> timeout\":100,\"late refusal -> timeout\":100,\"late throw -> timeout\":100,\"late calls -> timeout\":100,\"throwing -> rule crashed\":100,\"rejecting at once -> rule crashed\":100,\"throws non-error -> null\":100}",
+      "lateValidate view/workspace calls": "{\"INVALID_ARGUMENT/INVALID_ARGUMENT\":100}",
+      "timers before/after": "1/1",
+      "listeners before/after": "7/7",
+      "control": "CHECK FAILED: timers left (one was planted)"
+    }
+  },
+  "G4": {
+    "title": "Overlapping sets merge at the same time",
+    "status": "PASS",
+    "seconds": 56.7,
+    "notes": {
+      "processes": [
+        "123: {\"merges\":50,\"syncs\":5,\"attempts\":50,\"slowest\":2638,\"errors\":{}}",
+        "32: {\"merges\":50,\"syncs\":5,\"attempts\":50,\"slowest\":1210,\"errors\":{}}",
+        "24: {\"merges\":50,\"syncs\":5,\"attempts\":50,\"slowest\":504,\"errors\":{}}",
+        "41: {\"merges\":50,\"syncs\":5,\"attempts\":50,\"slowest\":2632,\"errors\":{}}"
+      ],
+      "control": "CHECK FAILED: every edit landed in f1",
+      "oneProcess": "50 rounds, 0 retries, slowest merge 1933 ms",
+      "lockOrder": "12 + 12 -> order 12: 15 merges, 0 failed as busy, 1469 ms | order 12: 15 merges, 0 failed as busy, 1489 ms\n12 + 21 -> order 12: 15 merges, 0 failed as busy, 1542 ms | order 21: 15 merges, 0 failed as busy, 1228 ms"
+    }
+  }
+}

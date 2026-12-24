@@ -254,8 +254,7 @@ describe("mergeBack: refusals (T06, D20, D27)", () => {
 describe("mergeBack: busy, locks and concurrency (T12, T14)", () => {
   it("[T12] a file locked by a peer fails the whole call with retryable: true after busyTimeoutMs; nothing is committed; a re-run works", async () => {
     const ws = newWs({ busyTimeoutMs: 300 });
-    const a = file("a.db");
-    const b = file("b.db");
+    const [a, b] = [file("a.db"), file("b.db")].sort() as [string, string]; // files are prepared in path order: b, the locked one, last
     await ws.attachInstance("a", a);
     await ws.attachInstance("b", b);
     await ws.executeInstance("a", "INSERT INTO t VALUES (10,'x')");

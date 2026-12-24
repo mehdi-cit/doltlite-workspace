@@ -44,6 +44,11 @@ const GUARDED_TABLE_MARKERS = ["dolt_nonlocal_tables", "dolt_workspace_", "dolt_
 /** Opcodes by which a guarded virtual table can be written, or a view/trigger over one can be created or fired. */
 const WRITE_PATH_OPCODES = new Set(["VUpdate", "ParseSchema", "Program"]);
 
+/** The dolt_* names that may be followed by "(" in stored SQL: read-only table functions, and system tables one can insert into. */
+const STORED_CALLABLE = /^dolt_(?:diff|diff_.+|log|patch|schema_diff|history_.+|at_.+|blame_.+|docs|ignore|tests)$/;
+/** Reading these without arguments means the row diff of a table called "stat" or "summary", which can crash the process (sql.ts, hasNoRowDiff). */
+const NEEDS_ARGUMENTS = new Set(["dolt_diff_stat", "dolt_diff_summary"]);
+
 export type Decision = { allowed: true } | { allowed: false; code: LibraryErrorCode; message: string };
 const ALLOW: Decision = { allowed: true };
 const refuse = (message: string, code: LibraryErrorCode = "NOT_ALLOWED_IN_WORKSPACE"): Decision => ({ allowed: false, code, message });
@@ -122,6 +127,20 @@ export function lexStatementStart(sql: string): StatementStart {
   return { kind: "pragma", name: id.name.toLowerCase(), bare };
 }
 
+/** Every identifier of a statement (quoted ones too, comments skipped) with the significant text that follows it. */
+function* identifiers(sql: string): Generator<{ name: string; next: string | undefined; emptyCall: boolean }> {
+  let i = 0;
+  for (;;) {
+    i = skipTrivia(sql, i);
+    if (i >= sql.length) return;
+    const id = readIdentifier(sql, i);
+    if (id === undefined) { i++; continue; }
+    const after = skipTrivia(sql, id.end, false);
+    yield { name: id.name.toLowerCase(), next: sql[after], emptyCall: sql[after] === "(" && sql[skipTrivia(sql, after + 1, false)] === ")" };
+    i = id.end;
+  }
+}
+
 /** Rule 1 of GUARD_DESIGN: pragmas only from the allowlists above, and refuse anything the lexer cannot classify. */
 export function decideLexical(start: StatementStart): Decision {
   // VACUUM rewrites the database and `VACUUM INTO '<path>'` writes a copy to another file: neither stays inside the sandbox.
@@ -158,6 +177,7 @@ export function functionNameFromP4(p4: unknown): string | undefined {
 export function decideBytecode(rows: readonly ExplainRow[], sourceSQL: string): Decision {
   let writePath = false;
   let tempWrite = false;
+  let storesSchema = false;
   for (const row of rows) {
     const op = String(row.opcode);
     if (op === "Function" || op === "PureFunc") {
@@ -178,12 +198,24 @@ export function decideBytecode(rows: readonly ExplainRow[], sourceSQL: string): 
       );
     } else if (WRITE_PATH_OPCODES.has(op)) {
       writePath = true;
+      if (op === "ParseSchema") storesSchema = true;
     }
   }
   if (tempWrite) {
     return refuse("TEMP tables, views and triggers are not allowed in a workspace: they would outlive this call on a shared connection. Create a real table in the sandbox instead.");
   }
   const lowered = sourceSQL.toLowerCase();
+  if (lowered.includes("dolt_")) {
+    for (const { name, next, emptyCall } of identifiers(sourceSQL)) {
+      if (NEEDS_ARGUMENTS.has(name) && next !== "." && (next !== "(" || emptyCall)) {
+        return refuse(`${name} can only be used with its arguments (${name}(from, to)) in a workspace. The row changes of a table called "${name.slice("dolt_diff_".length)}" cannot be read: DoltLite does not support that name.`);
+      }
+      // a trigger, view, default or check runs later, on any connection, also after a merge: EXPLAIN shows no call in it now
+      if (storesSchema && next === "(" && name.startsWith("dolt_") && !ALLOWED.has(name) && !STORED_CALLABLE.test(name)) {
+        return refuse(`The function ${name}() is not allowed in a workspace, also not inside a trigger, a view or a table definition.`);
+      }
+    }
+  }
   const pathMarker = PATH_REVEALING_MARKERS.find((m) => lowered.includes(m));
   if (pathMarker !== undefined) return refuse(`Reading ${pathMarker} is not allowed in a workspace (it reveals the database file path).`);
   if (writePath) {
@@ -225,6 +257,7 @@ export const GUARD_SELF_TEST: readonly SelfTestProbe[] = Object.freeze([
   { sql: "SELECT * FROM pragma_database_list", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
   { sql: "VACUUM INTO 'copy.db'", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
   { sql: "CREATE TEMP TABLE guard_probe(a)", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
+  { sql: "CREATE VIEW guard_probe AS SELECT dolt_checkout('main')", refused: true, code: "NOT_ALLOWED_IN_WORKSPACE" },
   { sql: "SELECT dolt_hashof('HEAD')", refused: false },
   { sql: "SELECT * FROM dolt_log", refused: false },
   { sql: "SELECT 1", refused: false }
