@@ -64,7 +64,8 @@ describe("listDatabases when DoltLite cannot open a file", () => {
   it("does not call a healthy file damaged: FILE_UNREADABLE, without a path, and the others are still listed", async () => {
     const dir = makeTempDir();
     for (const n of ["a.db", "b.db"]) await createDatabase(path.join(dir, n));
-    const failing = { ...doltliteAdapter, open: (target: string, o?: { readOnly?: boolean }) => { if (target.includes("a.db")) throw Object.assign(new Error("unable to open database file"), { errcode: 14 }); return doltliteAdapter.open(target, o); } };
+    let opens = 0; // the first open is the one of a.db; its path does not tell, because on Linux and macOS a file is opened through a second name
+    const failing = { ...doltliteAdapter, open: (target: string, o?: { readOnly?: boolean }) => { if (++opens === 1) throw Object.assign(new Error("unable to open database file"), { errcode: 14 }); return doltliteAdapter.open(target, o); } };
     const { databases, problems } = await listDatabases(dir, failing);
     expect(databases.map((d) => d.name)).toEqual(["b.db"]);
     expect(problems.map((p) => [p.name, p.code])).toEqual([["a.db", "FILE_UNREADABLE"]]);
