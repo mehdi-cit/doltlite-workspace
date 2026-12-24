@@ -1,6 +1,6 @@
 # Rare native crash in `@dolthub/doltlite` (issue C-1): cause and evidence
 
-Written so that it can be sent to https://github.com/dolthub/doltlite-node/issues. It has not been sent.
+The reports for the DoltLite team are `upstream/issue-1-file-names.md` and `upstream/issue-2-diff-stat.md`, for https://github.com/dolthub/doltlite/issues (both defects are in the engine, not in the Node package). They have not been sent.
 
 **Summary.** On Windows, `doltlite.node` 0.51.15 sometimes dies with an access violation (0xC0000005) when it opens or locks a file. DoltLite opens the database file and its lock file through the SQLite VFS with a file name that it allocated itself. The VFS asks `sqlite3_uri_parameter()` / `sqlite3_uri_boolean()` for `exclusive` and `psow` on that name. Those functions walk **backwards** from the name until they find four zero bytes, which only names made by SQLite (`sqlite3_create_filename`, or the name SQLite passes to `xOpen`) have in front of them. With any other name the walk reads whatever lies before the allocation, and now and then reaches an unmapped page.
 
@@ -13,7 +13,7 @@ Written so that it can be sent to https://github.com/dolthub/doltlite-node/issue
 2. `v-uri-calls.py` puts a breakpoint on the function and checks the four bytes before each name. In 10 cycles, all 205 + 205 calls for the database file and 144 + 144 for the lock file had no zero bytes in front (parameters `exclusive` and `psow`). The calls for names that came from SQLite itself (`immutable`, `lazy_origin`) were all correct.
 3. 0.51.20, the newest version on 2026-12-24, makes the same unsafe calls.
 
-Not checked: Linux and macOS. `psow` is also read by SQLite's Unix VFS, so they may be affected.
+Linux and macOS: not affected according to the source. SQLite's Unix VFS makes these calls only for names opened with `SQLITE_OPEN_URI`. Not tested.
 
 **Suggested fix.** Give the VFS a name built with `sqlite3_create_filename()` (free it with `sqlite3_free_filename()`), or put at least four zero bytes in front of the copy.
 
@@ -21,4 +21,4 @@ Not checked: Linux and macOS. `psow` is also read by SQLite's Unix VFS, so they 
 
 ## A second driver crash (issue k-4)
 
-Reading `dolt_diff_stat(...)` as a table function, and then the per-table view `dolt_diff_stat` of a table called `stat` (the same for `summary`), makes the driver free an invalid pointer when the connection closes (0xC0000374, `doltlite.node+0x3dca4c`). The library refuses these reads, so its users cannot reach it.
+Reading `dolt_diff_stat(...)` as a table function, and then the per-table view `dolt_diff_stat` of a table called `stat` (the same for `summary`), makes the driver free an invalid pointer when the connection closes (0xC0000374, `doltlite.node+0x3dca4c`). 0.51.20 crashes too, in every run. The library refuses these reads, so its users cannot reach it.
