@@ -71,6 +71,28 @@ Read these before you adopt the library.
 - **A resolution plan replaces whole rows.** A `resolutions` choice decides a conflicting row as a whole. Suppose you changed a product's `price`, a colleague changed its `name` and its `price`, and you take `"sandbox"`. Your price wins, and **the colleague's new name is reverted without warning**, because DoltLite resolves a conflict row by row, not cell by cell. Changes to *different* columns that do not conflict merge cleanly without any plan. To keep both people's edits on a conflicting row, do not take `"sandbox"`. Instead, take `"source"` in `syncFromSource`, re-read the rows, apply your own change again in your objects, save and merge (GUIDE 7.9).
 - **Everything rests on DoltLite.** Branches, merges, conflict detection and the file format all come from [DoltLite](https://github.com/dolthub/doltlite) (`@dolthub/doltlite`, a young project before 1.0). The library accepts exactly the version it was verified with (`0.51.15`), refuses a driver whose behaviour breaks the execution guard (see [Driver versions](#driver-versions)), and its test suite records the merge behaviour it relies on. Still, if DoltLite changes its API or merge semantics, or stops being maintained, this library is affected the same way, and it has no other backend. A newer DoltLite version needs a new release of this library.
 
+## What's new
+
+**December 2026**
+
+New:
+
+- **Surviving a driver crash:** `JobProcess` in `doltlite-workspace/isolated` runs database work in a child process, reports a crash as `PROCESS_CRASHED` and can repeat the job. See [When the driver crashes](#when-the-driver-crashes).
+- **Database files and ordinary branches:** `listDatabases`, `listBranches`, `createBranch`, `renameBranch`, `deleteBranch` (see [API at a glance](#api-at-a-glance), GUIDE 7.10).
+- **Comparing two branches or commits:** `compareRevisions` (GUIDE 7.10).
+- **A time limit for your own rules:** `mergeBack({ validate, validateTimeoutMs })`.
+
+Changed behaviour, to check when you update an existing application:
+
+- **`@dolthub/doltlite` must be exactly `0.51.15`** (before: any version from 0.51.15 up to 1.0). See [Driver versions](#driver-versions).
+- **Unknown option names are refused** with `INVALID_ARGUMENT`. Before, a misspelled option such as `validat` was ignored, and the check it stood for was skipped.
+- **`resolveConflicts` refuses outdated decisions.** If the conflicts changed since `readConflicts`, it throws `WorkspaceOperationError` with `conflictsChanged: true` and changes nothing: read the conflicts again and decide again (GUIDE 7.9). A resolution is applied completely or not at all, and never commits a constraint violation.
+- **Tables named `stat` or `summary` have no row details.** `diff` and `compareRevisions` say `rowsUnavailable: true` for them, because reading those rows crashes the driver. The counts are right. Prefer another table name.
+- **The guard refuses more:** triggers that call DoltLite functions, and SQL that is known to crash the driver.
+- **Attaching a sandbox adds a tag** named `doltlite-workspace/source/<sandbox>` to the file, visible in `dolt_tags`, which records the sandbox's source branch. It is removed with the sandbox. A sandbox made by an older version has no such tag, and blocks renaming and deleting branches in its file until you resume it once or delete it.
+
+The tests behind these changes, and what they do not prove: `test-drive/REPORT.md` in the repository.
+
 ## Install
 
 ```sh
