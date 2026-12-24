@@ -350,12 +350,13 @@ describe("many callers", () => {
     let turns = 0;
     const timer = setInterval(() => { turns++; }, 1);
     await Promise.all(workspaces.map(async (w, i) => {
-      for (let n = 0; n < 5; n++) await w.executeInstance("a", "UPDATE p SET price = ?", [i + n]);
+      // work until the timer has run often enough: a fast machine needs more statements for that. Without turns it never does, and the limit ends it
+      for (let n = 0; n < 5 || (turns < 5 && n < 500); n++) await w.executeInstance("a", "UPDATE p SET price = ?", [i * 1000 + n]);
       await w.saveWork("work");
       await w.mergeBack();
     }));
     clearInterval(timer);
-    expect(turns).toBeGreaterThanOrEqual(5); // a count, not a duration: a busy machine must not fail it
+    expect(turns).toBeGreaterThanOrEqual(5); // a count, not a duration: neither a busy nor a fast machine must fail it
   });
 
   it("files are prepared in path order whatever the attach order", async () => {

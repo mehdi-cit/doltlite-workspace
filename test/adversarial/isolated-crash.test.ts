@@ -23,11 +23,13 @@ describe("JobProcess with real databases", () => {
     const file = await make();
     const killed = new JobProcess(jobs); // its own process: a kill that comes after the last job must not hit the next test
     const attempts: number[] = [];
-    for (let i = 1; i <= 40; i++) attempts.push((await killed.run<{ attempt: number }>("addStock", { file, sku: "saw", qty: 1, killAfterMs: (i * 13) % 200 }, { jobId: `j${i}`, retries: 3 })).attempt);
+    const hits = (): number => attempts.filter((a) => a > 1).length;
+    // at least 40 jobs; more on a machine so fast that most of them end before their kill comes
+    for (let i = 1; i <= 40 || (hits() <= 10 && i <= 200); i++) attempts.push((await killed.run<{ attempt: number }>("addStock", { file, sku: "saw", qty: 1, killAfterMs: (i * 13) % 200 }, { jobId: `j${i}`, retries: 3 })).attempt);
     await killed.close();
-    expect(read(file, "SELECT qty, (SELECT count(*) FROM applied_jobs) AS jobs FROM stock")).toEqual([{ qty: 40, jobs: 40 }]);
+    expect(read(file, "SELECT qty, (SELECT count(*) FROM applied_jobs) AS jobs FROM stock")).toEqual([{ qty: attempts.length, jobs: attempts.length }]);
     expect(read(file, "SELECT name FROM dolt_branches").map((r) => r.name)).toEqual(["main"]);
-    expect(attempts.filter((a) => a > 1).length).toBeGreaterThan(10); // the kills did hit running jobs
+    expect(hits()).toBeGreaterThan(10); // the kills did hit running jobs
   }, 120_000);
 
   it("a refused merge and a missing file arrive as the library's own errors", async () => {
