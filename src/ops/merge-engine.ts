@@ -23,6 +23,7 @@ export interface EngineOptions {
   rowLimit: number;
   hook?: FailureHook | undefined;
   validate?: MergeValidator | undefined;
+  validateTimeoutMs?: number | undefined;
 }
 
 export interface EngineResult {
@@ -210,9 +211,17 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
   // ---- validate hook: rules across databases, on the merged data, every file still locked --------------------------
   if (opts.validate !== undefined) {
     const validate = opts.validate;
-    const view = validationView(slots);
+    const access = { open: true };
+    const view = validationView(slots, access);
     // the hook runs while every file is locked: a workspace call from inside it that needs one of those locks fails fast (ISSUE M-1)
-    const problems = [...((await runWhileHolding(slots.map((s) => s.inst.filePath), () => validate(view))) ?? [])].map(String);
+    const run = async () => validate(view);
+    const result = await withTimeLimit(() => runWhileHolding(slots.map((s) => s.inst.filePath), run), opts.validateTimeoutMs);
+    if (result.timedOut) {
+      access.open = false; // a validate that is still running can no longer read through the view
+      for (const s of slots) s.target?.rollback();
+      throw timeoutError(slots, reports, opts.operation, opts.validateTimeoutMs as number);
+    }
+    const problems = [...(result.value ?? [])].map(String);
     if (problems.length > 0) {
       for (const s of slots) s.target?.rollback();
       throw validationError(slots, problems, reports, opts.operation);
@@ -248,12 +257,44 @@ async function prepareDecideCommit(slots: Slot[], opts: EngineOptions): Promise<
   return { outcomes };
 }
 
+/**
+ * Run `work` with an optional time limit. Without a limit this is just `await work()`. A result that arrives after the limit is
+ * dropped, also when the work blocked the thread so that the timer could not fire in time.
+ */
+async function withTimeLimit<T>(work: () => Promise<T>, limitMs: number | undefined): Promise<{ timedOut: false; value: T } | { timedOut: true }> {
+  if (limitMs === undefined) return { timedOut: false, value: await work() };
+  const started = performance.now();
+  const running = work();
+  running.catch(() => undefined); // a late rejection has nobody left to report to; one in time is rethrown by the race below
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<{ timedOut: true }>((resolve) => { timer = setTimeout(() => resolve({ timedOut: true }), limitMs); });
+  try {
+    const first = await Promise.race([running.then((value) => ({ timedOut: false as const, value })), limit]);
+    return !first.timedOut && performance.now() - started > limitMs ? { timedOut: true } : first;
+  } catch (e) {
+    if (performance.now() - started > limitMs) return { timedOut: true }; // thrown after the limit: dropped like a late result
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function timeoutError(slots: Slot[], reports: ConflictReport[], operation: string, limitMs: number): WorkspaceOperationError {
+  const outcomes: InstanceOutcome[] = slots.map((s) =>
+    s.state === "skipped"
+      ? skippedOutcome(s, "already merged")
+      : { instanceId: s.inst.id, status: "failed", detail: "not merged: validate ran past its time limit", error: { message: "validate timed out", retryable: false } }
+  );
+  return new WorkspaceOperationError(operation, `${operation} was aborted: its validate hook did not finish within ${limitMs} ms. Nothing was committed anywhere and every file is unlocked; the same call can be tried again.`, outcomes, reports, [], true);
+}
+
 /** Read-only, guarded, one statement per call, on each instance's prepared merge (or its source when nothing was merged). */
-function validationView(slots: Slot[]): MergeValidationView {
+function validationView(slots: Slot[], access: { open: boolean }): MergeValidationView {
   const byId = new Map(slots.map((s) => [s.inst.id, s]));
   return Object.freeze({
     instanceIds: Object.freeze(slots.map((s) => s.inst.id)),
     query: async (instanceId: string, sql: string, params: unknown[] = []): Promise<unknown[]> => {
+      if (!access.open) throw new LibraryError("INVALID_ARGUMENT", "validate: the time limit has passed and the merge was aborted, so this view is closed.");
       const slot = byId.get(instanceId);
       if (slot === undefined || slot.target === undefined) throw new LibraryError("INVALID_ARGUMENT", `validate: no instance "${String(instanceId)}" in this merge.`);
       if (typeof sql !== "string") throw new LibraryError("INVALID_ARGUMENT", "validate: sql must be a string.", instanceId);

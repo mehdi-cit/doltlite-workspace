@@ -7,6 +7,12 @@ export { listSandboxes, findSandbox, deleteSandboxes, compactDatabase } from "./
 export type { SandboxListOptions, SandboxInfo, SandboxLocation, DeleteSandboxesOptions, SandboxDeletion } from "./maintenance.js";
 export { readConflicts, refusalOf, resolveConflicts, setFaultHook } from "./conflicts.js";
 export type { RowConflict, ColumnConflict, ConflictKind, ConflictDecision, RowChange, Refusal, ResolveConflictsOptions } from "./conflicts.js";
+export { listBranches, createBranch, renameBranch, deleteBranch } from "./branches.js";
+export type { BranchInfo, BranchOptions, CreateBranchOptions, DeleteBranchOptions } from "./branches.js";
+export { compareRevisions } from "./compare.js";
+export type { CompareChange, CompareOptions, RevisionComparison, SchemaComparison, TableComparison } from "./compare.js";
+export { listDatabases } from "./list-databases.js";
+export type { DatabaseFile, DatabaseFileProblem, DatabaseListing } from "./list-databases.js";
 export type { CreateDatabaseOptions } from "./create-database.js";
 export { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 export type { IStatement, IDatabaseConnection, IDatabaseDriverAdapter } from "./adapter/types.js";

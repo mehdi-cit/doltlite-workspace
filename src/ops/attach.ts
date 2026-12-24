@@ -1,11 +1,12 @@
 // attachInstance (spec 4.1 to 4.3, D5 to D7, D19, D24, D29, D35)
 import type { IDatabaseDriverAdapter } from "../adapter/types.js";
-import { LibraryError, WorkspaceOperationError, annotateError, failedOutcome } from "../errors.js";
+import { LibraryError, WorkspaceOperationError, annotateError, failedOutcome, isRetryable } from "../errors.js";
 import type { Clock } from "../internal/busy.js";
 import { Conn } from "../internal/connection.js";
 import path from "node:path";
 import { canonicalizePath, fileLabel } from "../internal/paths.js";
 import { mutexFor, notify } from "../internal/registry.js";
+import { forgetSandboxSource, readSandboxSources, recordSandboxSource } from "../internal/sandbox-source.js";
 import { createOwnedInstance, type Committer, type DoltLiteInstance } from "../instance.js";
 import type { InstanceAttachOptions } from "../types.js";
 
@@ -48,6 +49,24 @@ export async function attachInstance(ctx: AttachContext, id: string, filePath: s
   }
 }
 
+/** A resumed sandbox made by an older version has no record, and one resumed with another source gets that source added. */
+async function recordResumedSource(admin: Conn, canonical: string, sandbox: string, source: string): Promise<void> {
+  const known = (await readSandboxSources(admin)).get(sandbox);
+  if (known?.includes(source) === true) return; // the normal case: no write lock needed
+  const release = await mutexFor(canonical).acquire();
+  try {
+    await admin.beginImmediate();
+    const current = (await readSandboxSources(admin)).get(sandbox); // read again: another attach may have added a source
+    if (current?.includes(source) !== true) await recordSandboxSource(admin, sandbox, [...(current ?? []), source]);
+  } catch (e) {
+    // busy, and no record yet: resuming must not fail for it. Without a record, branch management refuses, which is the safe side.
+    if (known !== undefined || !isRetryable(e)) throw e;
+  } finally {
+    admin.rollback();
+    release();
+  }
+}
+
 async function doAttach(ctx: AttachContext, id: string, filePath: string, options: InstanceAttachOptions): Promise<DoltLiteInstance> {
   const canonical = canonicalizePath(filePath);
   const label = fileLabel(canonical); // messages name the file, never its absolute path (ISSUE E-3)
@@ -86,6 +105,13 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
       if (!exists) {
         const release = await mutexFor(canonical).acquire();
         try {
+          // The record first, then the branch: DoltLite drops the write lock at the first branch or tag operation, and the sandbox must
+          // never exist without the record of its source (branches.ts relies on it). A record without a sandbox is ignored.
+          await admin.beginImmediate();
+          // checked under the lock: the record of a sandbox that another attach has just created must not be replaced
+          if (Number(await admin.scalar("SELECT count(*) FROM dolt_branches WHERE name = ?", [sandbox])) > 0) throw new Error("branch already exists");
+          await recordSandboxSource(admin, sandbox, [source], source);
+          admin.rollback();
           await admin.scalar("SELECT dolt_branch(?, ?)", [sandbox, source]);
           created = true;
         } catch (e) {
@@ -93,10 +119,17 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
           if (e instanceof Error && /already exists/i.test(e.message)) {
             throw new LibraryError("SANDBOX_EXISTS", `The sandbox branch "${sandbox}" already exists in ${label}. Pass resume: true to continue on it.`, id, at);
           }
+          if (e instanceof Error && /start point not found/i.test(e.message)) { // deleted or renamed since the check above
+            throw new LibraryError("SOURCE_BRANCH_MISSING", `The source branch "${source}" does not exist in ${label}.`, id, at);
+          }
           throw e;
         } finally {
+          admin.rollback(); // ends the transaction; DoltLite does not undo branches and tags
           release();
         }
+        await recordResumedSource(admin, canonical, sandbox, source); // another process may have replaced the record meanwhile
+      } else {
+        await recordResumedSource(admin, canonical, sandbox, source);
       }
       sandboxConn = Conn.open({
         adapter: ctx.adapter, filePath: canonical, branch: sandbox, busyTimeoutMs: ctx.busyTimeoutMs, committer: ctx.committer, guarded: true,
@@ -126,7 +159,14 @@ async function doAttach(ctx: AttachContext, id: string, filePath: string, option
     if (created) {
       try {
         const release = await mutexFor(canonical).acquire();
-        try { await admin.enqueue(() => admin.scalar("SELECT dolt_branch('-D', ?)", [sandbox])); } finally { release(); }
+        try {
+          await admin.enqueue(async () => {
+            await admin.scalar("SELECT dolt_branch('-D', ?)", [sandbox]);
+            await forgetSandboxSource(admin, sandbox);
+          });
+        } finally {
+          release();
+        }
       } catch (cleanup) {
         throw new WorkspaceOperationError("attachInstance", `Attaching "${id}" failed and the sandbox branch "${sandbox}" it created could not be deleted. Delete it by hand or attach again with resume: true.`, [
           failedOutcome(id, original, "attach failed"),

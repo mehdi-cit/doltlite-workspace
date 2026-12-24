@@ -48,6 +48,12 @@ export interface MergeBackOptions {
    * returns problems (or throws), every instance is rolled back and nothing is committed anywhere.
    */
   validate?: MergeValidator;
+  /**
+   * Abort the merge when `validate` has not finished after this many milliseconds (at least 1). Every file is rolled back and
+   * unlocked, and the call throws WorkspaceOperationError with `timedOut: true`. Default: no limit. It cannot interrupt code that
+   * blocks the thread.
+   */
+  validateTimeoutMs?: number;
 }
 export interface SyncOptions { force?: boolean; resolutions?: ResolutionPlan }
 

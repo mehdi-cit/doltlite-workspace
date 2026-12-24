@@ -145,6 +145,13 @@ The codes:
 - NOT_A_DOLTLITE_DATABASE: the file is a plain SQLite database without version control.
 - INVALID_ARGUMENT: an argument is wrong (for example an empty message, several statements
   for queryInstance, a bad resolution).
+The developer's own branch and file calls raise the following codes. You never see them:
+- FOLDER_NOT_FOUND, FILE_UNREADABLE: a folder does not exist, or a folder or file cannot be read.
+- BRANCH_EXISTS, BRANCH_MISSING, INVALID_BRANCH_NAME: a branch name is taken, unknown or not valid.
+- BRANCH_PROTECTED, BRANCH_IN_USE: the main branch, or a branch with live sandboxes, cannot be
+  renamed or deleted.
+- REVISION_MISSING: there is no such branch or commit.
+- SANDBOX_NOT_ALLOWED: a sandbox was given where only an ordinary branch is accepted.
 Several failures at once arrive as a WorkspaceOperationError with operation, outcomes (one
 per instance: succeeded, failed or skipped) and, for merges, the reports.
 

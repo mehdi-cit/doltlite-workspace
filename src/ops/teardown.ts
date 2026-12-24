@@ -2,6 +2,7 @@
 import { LibraryError, failedOutcome } from "../errors.js";
 import { Conn } from "../internal/connection.js";
 import { lockFiles, notify } from "../internal/registry.js";
+import { forgetSandboxSource } from "../internal/sandbox-source.js";
 import type { DoltLiteInstance } from "../instance.js";
 import type { InstanceOutcome } from "../types.js";
 
@@ -83,7 +84,11 @@ export async function deleteSandboxes(
           committer: inst.state.committer, guarded: false, ...(inst.state.clock ? { clock: inst.state.clock } : {})
         });
         try {
-          await merge.enqueue(() => merge.scalar(discard ? "SELECT dolt_branch('-D', ?)" : "SELECT dolt_branch('-d', ?)", [o.sandboxBranch]));
+          await merge.enqueue(async () => {
+            await merge.scalar(discard ? "SELECT dolt_branch('-D', ?)" : "SELECT dolt_branch('-d', ?)", [o.sandboxBranch]);
+            // the sandbox is gone: a failure to remove its record leaves a harmless leftover and must not fail the call
+            await forgetSandboxSource(merge, o.sandboxBranch).catch(() => undefined);
+          });
         } finally {
           await merge.enqueue(() => merge.close());
         }

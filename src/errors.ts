@@ -18,7 +18,16 @@ export const LIBRARY_ERROR_CODES = [
   "UNSUPPORTED_DATABASE",
   "UNSUPPORTED_DRIVER",
   "NOT_A_DOLTLITE_DATABASE",
-  "INVALID_ARGUMENT"
+  "INVALID_ARGUMENT",
+  "FOLDER_NOT_FOUND",
+  "FILE_UNREADABLE",
+  "BRANCH_EXISTS",
+  "BRANCH_MISSING",
+  "BRANCH_PROTECTED",
+  "BRANCH_IN_USE",
+  "INVALID_BRANCH_NAME",
+  "REVISION_MISSING",
+  "SANDBOX_NOT_ALLOWED"
 ] as const;
 
 export type LibraryErrorCode = (typeof LIBRARY_ERROR_CODES)[number];
@@ -123,8 +132,10 @@ export class WorkspaceOperationError extends Error {
   readonly partial: boolean;
   /** For a mergeBack refused by its `validate` hook: the problems it returned. Empty otherwise. */
   readonly problems: string[];
+  /** True for a mergeBack aborted because its `validate` hook ran past `validateTimeoutMs`. Nothing was committed; it can be tried again. */
+  readonly timedOut: boolean;
 
-  constructor(operation: string, message: string, outcomes: InstanceOutcome[], reports: ConflictReport[] = [], problems: string[] = []) {
+  constructor(operation: string, message: string, outcomes: InstanceOutcome[], reports: ConflictReport[] = [], problems: string[] = [], timedOut = false) {
     super(message);
     this.name = "WorkspaceOperationError";
     this.operation = operation;
@@ -132,10 +143,11 @@ export class WorkspaceOperationError extends Error {
     this.reports = reports;
     this.partial = outcomes.some((o) => o.status === "succeeded") && outcomes.some((o) => o.status === "failed");
     this.problems = problems;
+    this.timedOut = timedOut;
   }
 
   /** JSON form without `cause`. */
-  toJSON(): { name: string; message: string; operation: string; partial: boolean; outcomes: InstanceOutcome[]; reports: ConflictReport[]; problems: string[] } {
-    return { name: this.name, message: this.message, operation: this.operation, partial: this.partial, outcomes: this.outcomes, reports: this.reports, problems: this.problems };
+  toJSON(): { name: string; message: string; operation: string; partial: boolean; outcomes: InstanceOutcome[]; reports: ConflictReport[]; problems: string[]; timedOut?: true } {
+    return { name: this.name, message: this.message, operation: this.operation, partial: this.partial, outcomes: this.outcomes, reports: this.reports, problems: this.problems, ...(this.timedOut ? { timedOut: true as const } : {}) };
   }
 }

@@ -1,6 +1,6 @@
 // mergeBack and previewMerge: configure the merge engine (spec 6.3). The merge runs on a connection on the source branch.
 import { LibraryError } from "../errors.js";
-import { assertNonNegativeInt } from "../internal/sql.js";
+import { MAX_BUSY_TIMEOUT_MS, assertNonNegativeInt } from "../internal/sql.js";
 import type { FailureHook } from "../internal/test-hooks.js";
 import type { DoltLiteInstance } from "../instance.js";
 import type { InstanceOutcome, MergeBackOptions, MergePreview } from "../types.js";
@@ -19,6 +19,10 @@ export function previewSettings(options: PreviewOptions | undefined): { includeR
 function checkOptions(options: MergeBackOptions | undefined): void {
   if (options !== undefined && (typeof options !== "object" || options === null)) throw new LibraryError("INVALID_ARGUMENT", "options must be an object.");
   if (options?.validate !== undefined && typeof options.validate !== "function") throw new LibraryError("INVALID_ARGUMENT", "validate must be a function.");
+  const ms = options?.validateTimeoutMs;
+  if (ms !== undefined && (!Number.isSafeInteger(ms) || ms < 1 || ms > MAX_BUSY_TIMEOUT_MS)) {
+    throw new LibraryError("INVALID_ARGUMENT", `validateTimeoutMs must be a whole number from 1 to ${MAX_BUSY_TIMEOUT_MS}.`); // setTimeout has the same upper limit
+  }
 }
 
 /** Merge every sandbox into its source branch: all instances or none (D3). Returns one outcome per instance. */
@@ -26,7 +30,7 @@ export async function mergeBack(instances: DoltLiteInstance[], options: MergeBac
   checkOptions(options);
   const { outcomes } = await runMerge(instances, {
     operation: "mergeBack", direction: "back", preview: false, force: options?.force === true, resolutions: options?.resolutions,
-    includeRows: false, rowLimit: 0, hook, validate: options?.validate
+    includeRows: false, rowLimit: 0, hook, validate: options?.validate, validateTimeoutMs: options?.validateTimeoutMs
   });
   return outcomes;
 }

@@ -12,7 +12,9 @@ const EXPECTED_EXPORTS = [
   "DoltLiteInstance", "LibraryError", "WORKSPACE_AGENT_GUIDE", "WORKSPACE_ALLOWED_DOLT_FUNCTIONS", "Workspace",
   "WorkspaceOperationError", "createDatabase", "doltliteAdapter", "toJsonValue", "listSandboxes", "deleteSandboxes", "compactDatabase",
   // ISSUE R-1: the conflict helpers every application used to copy, fault injection for app tests, and findSandbox
-  "findSandbox", "readConflicts", "refusalOf", "resolveConflicts", "setFaultHook"
+  "findSandbox", "readConflicts", "refusalOf", "resolveConflicts", "setFaultHook",
+  // database files, ordinary branches and comparisons without a workspace (DEVIATIONS 38)
+  "listDatabases", "listBranches", "createBranch", "renameBranch", "deleteBranch", "compareRevisions"
 ];
 
 /** Public methods per class (spec section 5). */
@@ -60,16 +62,17 @@ describe("the public surface (spec section 5)", () => {
     expect(Object.isFrozen(api.WORKSPACE_ALLOWED_DOLT_FUNCTIONS)).toBe(true);
   });
 
-  it("the driver version the guard was verified with is the one in devDependencies, and the peer range starts there", () => {
+  it("the driver version the guard was verified with is the one in devDependencies, and the peer range is exactly it (DEVIATIONS 39)", () => {
     expect(pkg.devDependencies["@dolthub/doltlite"]).toBe(VERIFIED_DRIVER_VERSION);
-    expect(pkg.peerDependencies["@dolthub/doltlite"].startsWith(`>=${VERIFIED_DRIVER_VERSION}`)).toBe(true);
+    expect(pkg.peerDependencies["@dolthub/doltlite"]).toBe(VERIFIED_DRIVER_VERSION);
   });
 
-  it("the error codes are the fifteen of spec section 7 plus FILE_EXISTS (DEVIATIONS 33) and FILE_IN_USE (ISSUE M-3)", () => {
+  it("the error codes are the fifteen of spec section 7 plus FILE_EXISTS (DEVIATIONS 33), FILE_IN_USE (ISSUE M-3) and the nine of DEVIATIONS 38", () => {
     expect([...LIBRARY_ERROR_CODES].sort()).toEqual([
       "FILE_EXISTS", "FILE_IN_USE", "FILE_NOT_FOUND", "INVALID_ARGUMENT", "INVALID_SANDBOX_NAME", "NOT_ALLOWED_IN_WORKSPACE", "NOT_A_DOLTLITE_DATABASE", "NO_SOURCE_BRANCH",
       "SANDBOX_EXISTS", "SANDBOX_MISSING", "SOURCE_BRANCH_MISSING", "SOURCE_DIRTY", "TRANSACTION_CONTROL_NOT_ALLOWED", "UNMERGED_WORK",
-      "UNSAVED_WORK", "UNSUPPORTED_DATABASE", "UNSUPPORTED_DRIVER"
+      "UNSAVED_WORK", "UNSUPPORTED_DATABASE", "UNSUPPORTED_DRIVER",
+      "BRANCH_EXISTS", "BRANCH_IN_USE", "BRANCH_MISSING", "BRANCH_PROTECTED", "FILE_UNREADABLE", "FOLDER_NOT_FOUND", "INVALID_BRANCH_NAME", "REVISION_MISSING", "SANDBOX_NOT_ALLOWED"
     ].sort());
   });
 });

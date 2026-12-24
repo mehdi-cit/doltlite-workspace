@@ -156,6 +156,8 @@ async function runBatches(ws: Workspace, statements: readonly DbStatement[]): Pr
 
 **Values and parameters.** Always pass values as parameters, never build SQL from data. Parameters must be `null`, a number (not `NaN`), a string, a boolean (stored 0/1), a `bigint` within 64 bits, or a `Uint8Array`; `undefined`, `Date` and objects are `INVALID_ARGUMENT` (convert dates yourself, for example to `YYYY-MM-DD` text). The parameter count must match. Identifiers (table and column names) cannot be parameters: take them only from your own allowlist and quote them with `quoteIdentifier(name)` from the mapper.
 
+**The driver is synchronous.** Every call returns a promise, but the database work itself blocks the event loop: nothing else in your process runs until it is done. Small calls take milliseconds; one `executeBatch` of 10,000 single-row inserts took 0.7 to 0.8 s on a developer laptop, in one uninterrupted block, and resolving tens of thousands of conflicts takes seconds. Run heavy work (large imports, large merges) in a worker thread or a separate process that your application starts. The library has no worker mode.
+
 **What the guard refuses** (`NOT_ALLOWED_IN_WORKSPACE` or `TRANSACTION_CONTROL_NOT_ALLOWED`): `BEGIN`/`COMMIT`/`ROLLBACK`/`SAVEPOINT` (the sandbox is your transaction; use `executeBatch`), `dolt_*` functions that change branches or history, `ATTACH`/`DETACH`/`VACUUM`, `TEMP` objects, most pragmas. Allowed and useful: ordinary SQL including DDL, `pragma_table_info(?)` (`SELECT name FROM pragma_table_info(?)` lists a table's columns), `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, and the read-only table function `dolt_at_<table>(branch)`, which reads a table as it is on another branch's last commit (section 8).
 
 **Writes change the sandbox's working set, not history.** They become history at `saveWork`. Calls on one workspace may run in parallel (they are queued per database); await them all before closing.
@@ -193,7 +195,7 @@ const history = await ws.log({ limit: 5 });
 
 **`saveWork(message)`** commits every sandbox; an unchanged one is skipped (`{ status: "skipped", detail: "nothing to commit" }`). Safe to repeat. Write meaningful messages: they are your audit trail. Pattern for crash safety: call `saveWork` right after **every** successful edit (section 14), so at most one in-flight edit is ever unsaved.
 
-**`mergeBack({ validate?, resolutions?, force? })`** returns one `InstanceOutcome` per instance on success: `{ instanceId, status: "succeeded" | "skipped" | "failed", detail?, commitHash? }`. `skipped` means "already merged" (calling it twice is harmless). It:
+**`mergeBack({ validate?, validateTimeoutMs?, resolutions?, force? })`** returns one `InstanceOutcome` per instance on success: `{ instanceId, status: "succeeded" | "skipped" | "failed", detail?, commitHash? }`. `skipped` means "already merged" (calling it twice is harmless). It:
 
 1. refuses with `LibraryError` `UNSAVED_WORK` if a sandbox has uncommitted changes (so: `saveWork` first) or `SOURCE_DIRTY` if someone left uncommitted changes on main;
 2. locks every file, prepares every merge, runs your `validate` on the merged data (section 7);
@@ -265,6 +267,7 @@ function buildValidator(loaded: readonly DbId[]) {
 
 - Read **only** through `view.query(instanceId, sql, params?)` (one read-only statement per call). A workspace call from inside `validate` that needs a locked file fails at once with `INVALID_ARGUMENT`.
 - Keep it fast: the files stay locked while it runs.
+- **A time limit: `validateTimeoutMs`.** Every file stays locked while `validate` runs, so one that never finishes blocks every writer. `mergeBack({ validate, validateTimeoutMs: 10_000 })` aborts the merge when the limit passes: every file is rolled back and unlocked, no file has changed, and the call throws `WorkspaceOperationError` with `timedOut: true` (`refusalOf(error)` is `"timeout"`, not `"rules"` or `"conflicts"`). The same call can be tried again. Whatever the late `validate` returns or throws is ignored, its `view` is closed, and its calls that need one of the locked files fail with `INVALID_ARGUMENT`. The limit is a whole number of milliseconds from 1; without it there is no limit. **What it cannot do:** it does not stop your function, which keeps running until it ends by itself (stop your own fetches and timers), and it cannot interrupt code that blocks the JavaScript thread (an endless loop, one huge query): the timer runs on that same thread, so the merge is aborted only when the thread is free again. For that, run the merge in a separate process that you can end.
 - A rule needs every database it reads to be attached. With only `products.db` attached, deleting a product that an order still uses cannot be caught; prefer "deactivate" over "delete" in single-database views, and attach all involved databases when the rule matters.
 - The fix after a rules refusal: `syncFromSource()` (clean, it brings the colleague's change in), re-read, fix the data (point the order at another customer, or delete it), save, merge.
 
@@ -281,8 +284,9 @@ A refused `mergeBack` (or `syncFromSource`) throws `WorkspaceOperationError`:
 | `reports` | one `ConflictReport` per instance: `{ instanceId, sourceBranch, sandboxBranch, sourceDirty, dataConflicts: { table, count, rows? }[], schemaConflicts: { table, description }[], constraintViolations: { table, count, rows? }[] }` |
 | `partial` | `true` when some files committed and others did not (finish with `mergeBack()`, never discard) |
 | `problems` | the strings your `validate` returned |
+| `timedOut` | `true` when `validate` ran past `validateTimeoutMs`: nothing changed, try again |
 
-**Classify first with `refusalOf(error)`**: `"partial"` (finish with `mergeBack()`, never discard), `"rules"` (your `validate` said no), `"constraints"` (fix your rows first; they also block sync), `"schema"` (undo your schema change), `"conflicts"` (decide per row or per column), `"other"` (not a `WorkspaceOperationError`):
+**Classify first with `refusalOf(error)`**: `"partial"` (finish with `mergeBack()`, never discard), `"timeout"` (`validate` ran past `validateTimeoutMs`: try again), `"rules"` (your `validate` said no), `"constraints"` (fix your rows first; they also block sync), `"schema"` (undo your schema change), `"conflicts"` (decide per row or per column), `"other"` (not a `WorkspaceOperationError`):
 
 ```ts
 try {
@@ -626,6 +630,38 @@ const report = await deleteSandboxes(file, leftovers);       // WITHOUT force: a
   ```
 - A sandbox that never saved anything reports the date of the main commit it was copied from as `latestCommitDate`.
 
+### Database files and long-lived branches
+
+Plain functions on a file path: no workspace, no raw SQL. An **ordinary branch** is any branch that is not a sandbox.
+
+```ts
+import { listDatabases, listBranches, createBranch, renameBranch, deleteBranch, compareRevisions } from "doltlite-workspace";
+
+const { databases, problems } = await listDatabases("./data");      // [{ name, path }]; problems: [{ name, path, code, message }]
+const file = databases[0]!.path;
+const branches = await listBranches(file);                          // [{ name, head, latestCommitDate, dirty, isDefault }], no sandboxes
+
+await createBranch(file, "develop", { from: "main" });              // from: an ordinary branch or a full 40-character commit hash
+await createBranch(file, "feature/prices", { from: "develop" });    // use it as sourceBranch / defaultSourceBranch of a workspace
+await renameBranch(file, "feature/prices", "feature/price-list");
+
+const c = await compareRevisions(file, "develop", "feature/price-list", { includeRows: true, limit: 50 });
+// { before: { revision, commit }, after: { revision, commit }, identical,
+//   tables: [{ name, previousName?, change, rowsAdded, rowsRemoved, rowsModified, schemaChanged, primaryKeyChanged?, rows?, rowsUnavailable? }],
+//   schema: [{ kind, name, change, before, after }] }
+
+await deleteBranch(file, "feature/price-list");                     // UNMERGED_WORK if commits or edits would be lost; { force: true } to lose them
+```
+
+- **`listDatabases(folder)`** looks only in that folder, not in subfolders. Text files, stock SQLite files, empty files and lock files are left out. A damaged database or an unreadable file is in `problems` and hides nothing. It changes nothing.
+- **`listBranches(file, { prefix? })`** works while workspaces have the file attached. A sandbox made by this version is recognized whatever its prefix; one made by an older version only by `prefix` (default `ws-`).
+- **`createBranch`** starts at the *committed* tip: uncommitted edits of `from` are not copied. Names are ASCII; upper and lower case count as the same name.
+- **`renameBranch`** keeps commits, data and uncommitted edits. A connection of yours that is parked on the old name can still read, but its writes fail: close it first.
+- **`deleteBranch`** refuses with `UNMERGED_WORK` when the branch has uncommitted edits or commits that no other ordinary branch has. `force: true` deletes it anyway.
+- **What is protected, also with `force`:** `main` and the default branch (`BRANCH_PROTECTED`), sandboxes (`SANDBOX_NOT_ALLOWED`), and a branch that live sandboxes were made from (`BRANCH_IN_USE`; a closed workspace's sandbox is live until it is deleted). A sandbox made by an older version does not record its source, so it blocks renaming and deleting every branch until you delete it or attach it once with `resume: true`.
+- **How the source is recorded:** `attachInstance` writes one DoltLite tag per sandbox, `doltlite-workspace/source/<sandbox>`, and ending the sandbox removes it. Ignore these tags in `dolt_tags`, and do not delete them by hand.
+- **`compareRevisions(file, before, after, { tables?, includeRows?, limit?, offset? })`** compares two branches or commits of one file directly. `added` means "only in `after`"; swapping the two swaps additions and removals. Only committed data is compared. A sandbox may be a side. Without `includeRows` you get counts only; with it, at most `limit` rows per table (default 100, page with `offset`), each with `from_<col>` (before) and `to_<col>` (after) for the columns of both sides, `null` where a side does not have the column. It differs from `ws.diff`, which shows only what a sandbox changed since it was copied. The rows of a table named `stat` or `summary` cannot be listed (`rowsUnavailable: true`); its counts are right. After a change of a table's primary key (`primaryKeyChanged: true`) rows whose key changed count as removed and added again (in a table named `stat` or `summary`, all rows do). A renamed table is reported as `renamed` only when its columns stayed the same and no other removed table has the same columns; otherwise the old name is `removed` and the new one `added`.
+
 ---
 
 ## 16. Standalone connections: reading main, simulating a colleague
@@ -678,6 +714,13 @@ Library refusals are `LibraryError` with a `code`. Multi-instance calls (`mergeB
 | `UNMERGED_WORK` | `destroy`/`detachInstance` would lose work: merge, or pass `discard: true` deliberately. |
 | `TRANSACTION_CONTROL_NOT_ALLOWED` | No `BEGIN`/`COMMIT`: use `executeBatch`. |
 | `NOT_ALLOWED_IN_WORKSPACE` | The guard refused a statement. |
+| `FOLDER_NOT_FOUND` / `FILE_UNREADABLE` | `listDatabases`: the folder does not exist / the folder (or, in `problems`, one file) cannot be read. |
+| `BRANCH_EXISTS` / `BRANCH_MISSING` | The new name is taken (upper and lower case count as the same) / the branch to rename or delete does not exist. |
+| `INVALID_BRANCH_NAME` | A new branch name is not valid (ASCII only, no spaces, at most 200 characters, ...) or starts with the sandbox prefix. |
+| `BRANCH_PROTECTED` | `main` and the database's default branch cannot be renamed or deleted. |
+| `BRANCH_IN_USE` | Live sandboxes were made from the branch, or a sandbox does not record its source. The message names them: end them first. |
+| `REVISION_MISSING` | `createBranch` or `compareRevisions` was given something that is neither a branch nor a full commit hash of the file. |
+| `SANDBOX_NOT_ALLOWED` | A branch call was given a sandbox. End sandboxes with `destroy`, `detachInstance` or `deleteSandboxes`. |
 | `INVALID_ARGUMENT` | A bad argument (bad parameter value or count, several statements in `queryInstance`, unknown table in a plan, a workspace call from inside `validate`, ...). |
 | `UNSUPPORTED_DRIVER` | Install `@dolthub/doltlite@0.51.15`. |
 

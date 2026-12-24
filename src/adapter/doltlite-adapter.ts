@@ -54,7 +54,7 @@ class Connection implements IDatabaseConnection {
 }
 
 /** The first 16 bytes of a file as latin1 text; undefined when the file does not exist; "" when it cannot be read. */
-function readHeader(filePath: string): string | undefined {
+export function readHeader(filePath: string): string | undefined {
   let fd: number | undefined;
   try {
     fd = fs.openSync(filePath, "r");

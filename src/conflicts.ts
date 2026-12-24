@@ -116,7 +116,7 @@ export async function readConflicts(ws: Workspace, preview: MergePreview, direct
   return out;
 }
 
-export type Refusal = "partial" | "conflicts" | "constraints" | "schema" | "rules" | "other";
+export type Refusal = "partial" | "conflicts" | "constraints" | "schema" | "rules" | "other" | "timeout";
 
 /**
  * Classify a refused mergeBack / syncFromSource (GUIDE 7.9): `partial` (finish with mergeBack, never discard), `rules` (your
@@ -126,6 +126,7 @@ export type Refusal = "partial" | "conflicts" | "constraints" | "schema" | "rule
 export function refusalOf(error: unknown): Refusal {
   if (!(error instanceof WorkspaceOperationError)) return "other";
   if (error.partial) return "partial";
+  if (error.timedOut) return "timeout";
   if (error.problems.length > 0) return "rules";
   if (error.reports.some((r) => r.constraintViolations.length > 0)) return "constraints";
   if (error.reports.some((r) => r.schemaConflicts.length > 0)) return "schema";
@@ -168,6 +169,8 @@ function checkDecisions(conflicts: readonly RowConflict[], decisions: readonly C
 export interface ResolveConflictsOptions {
   /** Passed to the final mergeBack (rules between databases). */
   validate?: MergeValidator;
+  /** Passed to the final mergeBack with `validate`. After a timeout the resolution is already saved: call mergeBack again. */
+  validateTimeoutMs?: number;
   /** The saveWork message of the resolution commit. Default: "resolve N conflict(s): <conflictId=take; ...>". */
   message?: string;
 }
@@ -227,7 +230,10 @@ export async function resolveConflicts(ws: Workspace, conflicts: readonly RowCon
   for (const [id, batch] of batches) await ws.executeBatch(id, batch);
   const summary = decisions.map((d) => `${d.conflictId}=${d.take}`).join("; ");
   await ws.saveWork((options.message ?? `resolve ${decisions.length} conflict(s): ${summary}`).slice(0, 500));
-  return ws.mergeBack(options.validate === undefined ? {} : { validate: options.validate });
+  return ws.mergeBack({
+    ...(options.validate === undefined ? {} : { validate: options.validate }),
+    ...(options.validateTimeoutMs === undefined ? {} : { validateTimeoutMs: options.validateTimeoutMs })
+  });
 }
 
 /**

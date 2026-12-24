@@ -63,7 +63,7 @@ npm install doltlite-workspace @dolthub/doltlite
   ```
 
   npm records it as `"doltlite-workspace": "file:../path/to/doltlite-workspace/doltlite-workspace-0.1.0.tgz"`. The tarball is a copy: after a library change, run `npm run pack` again and reinstall it in the application (`npm install <same .tgz path>`). Prefer a tarball over `file:../path/to/doltlite-workspace` (a folder link): a linked folder resolves `@dolthub/doltlite` from the library's own `node_modules`, so your application could end up with two copies of the driver.
-- `@dolthub/doltlite` is a **peer dependency** (range `>=0.51.15 <1.0.0`). The first time a workspace connection is opened, the library runs a self-test on the installed driver. A driver it cannot guard is refused with `UNSUPPORTED_DRIVER` and a message that says what to do.
+- `@dolthub/doltlite` is a **peer dependency** (exactly `0.51.15`, the version the library was verified with). The first time a workspace connection is opened, the library runs a self-test on the installed driver. A driver it cannot guard is refused with `UNSUPPORTED_DRIVER` and a message that says what to do.
 - **Node `>=22.12.0`.** Node only: Bun is not supported (the driver can crash Bun at random). Stock `better-sqlite3` and `bun:sqlite` have no version control and do not work.
 - The package is **ESM-only** with no top-level `await`:
   - ESM: `import { Workspace } from "doltlite-workspace"`.
@@ -172,7 +172,7 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 | `log({ instanceId?, limit? })` | The sandbox's own commits. | `Promise<InstanceLog[]>` |
 | `saveWork(message)` | Commit every sandbox (skips an unchanged one; safe to repeat). | `Promise<InstanceOutcome[]>` |
 | `previewSync({ includeRows?, rowLimit? })` / `syncFromSource({ force?, resolutions? })` | Pull the source's committed changes into the sandboxes, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
-| `previewMerge({ includeRows?, rowLimit? })` / `mergeBack({ force?, resolutions?, validate? })` | Merge every sandbox into its source, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
+| `previewMerge({ includeRows?, rowLimit? })` / `mergeBack({ force?, resolutions?, validate?, validateTimeoutMs? })` | Merge every sandbox into its source, all or nothing. | `Promise<MergePreview>` / `Promise<InstanceOutcome[]>` |
 | `agentView()` *(sync)* | A narrowed object to hand to an agent or untrusted code (section 13). | `AgentWorkspace` |
 | `getInstance(id)` *(sync)* | The `DoltLiteInstance` of one attached file. Its `query`/`execute` behave exactly like `queryInstance`/`executeInstance` (guarded); version-control methods on it are refused and `close()` throws `INVALID_ARGUMENT` (end it with `detachInstance`). You rarely need it. | `DoltLiteInstance` |
 
@@ -190,7 +190,8 @@ Result shapes (all plain JSON):
 
 - `createDatabase(path, { schema?, commitMessage?, committer? })`: creates a new database file and returns its **canonical path** (section 12).
 - `listSandboxes(path, { sourceBranch?, prefix? })`, `findSandbox(name, { id: path, ... }, options?)`, `deleteSandboxes(path, names, { sourceBranch?, prefix?, force? })`, `compactDatabase(path)`: housekeeping (section 7.8 and 12).
-- `readConflicts(ws, preview, direction?)`, `resolveConflicts(ws, conflicts, decisions, { validate?, message? })`, `refusalOf(error)`: reading, resolving and classifying conflicts (section 7.9).
+- `listDatabases(folder)`, `listBranches(path, { prefix? })`, `createBranch(path, name, { from, prefix? })`, `renameBranch(path, name, newName, { prefix? })`, `deleteBranch(path, name, { force?, prefix? })`, `compareRevisions(path, before, after, { tables?, includeRows?, limit?, offset? })`: database files, ordinary branches and comparisons, without a workspace (section 7.10).
+- `readConflicts(ws, preview, direction?)`, `resolveConflicts(ws, conflicts, decisions, { validate?, validateTimeoutMs?, message? })`, `refusalOf(error)`: reading, resolving and classifying conflicts (section 7.9).
 - `setFaultHook(ws, hook)`: **for tests only**, injects a failure at a precise point of a merge (section 11).
 - `new DoltLiteInstance(path, adapter, options?)` with `doltliteAdapter`: a **standalone, unguarded** connection to one file, for your own tooling (reading a real branch, verifying, simulating a colleague in tests). See the table below.
 - `LibraryError` (has `code`), `WorkspaceOperationError` (has `operation`, `outcomes`, `reports`, `partial`, `problems`), `toJsonValue(value)`, `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`, `WORKSPACE_AGENT_GUIDE`.
@@ -220,7 +221,7 @@ It writes **real branches directly**: use it for maintenance, verification and t
 
 ### Choosing the source branch
 
-A source branch other than `main` (a `staging` branch that a person promotes later) must exist first; create it with a standalone connection: `await db.branch("staging")` (from `main`'s tip; `db.branch("staging", "main")` names the start point). Resolution order, strict: `attachInstance(…, { sourceBranch })`, then `attachInstance(…, { config: { defaultSourceBranch } })`, then `new Workspace({ defaultSourceBranch })`. If none gives a name: `NO_SOURCE_BRANCH`. A branch that does not exist: `SOURCE_BRANCH_MISSING`. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
+A source branch other than `main` (a `staging` branch that a person promotes later) must exist first; create it with `await createBranch(path, "staging", { from: "main" })` (section 7.10). Resolution order, strict: `attachInstance(…, { sourceBranch })`, then `attachInstance(…, { config: { defaultSourceBranch } })`, then `new Workspace({ defaultSourceBranch })`. If none gives a name: `NO_SOURCE_BRANCH`. A branch that does not exist: `SOURCE_BRANCH_MISSING`. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
 
 ---
 
@@ -314,6 +315,8 @@ await ws.mergeBack({
 ```
 
 This is the place for rules between databases that SQL cannot enforce (section 10). Keep it fast: the files stay locked while it runs.
+
+**A time limit: `validateTimeoutMs`.** Every file stays locked while `validate` runs, so one that never finishes blocks every writer. `mergeBack({ validate, validateTimeoutMs: 10_000 })` aborts the merge when the limit passes: every file is rolled back and unlocked, no file has changed, and the call throws `WorkspaceOperationError` with `timedOut: true` (`refusalOf(error)` is `"timeout"`, not `"rules"` or `"conflicts"`). The same call can be tried again. Whatever the late `validate` returns or throws is ignored, its `view` is closed, and its calls that need one of the locked files fail with `INVALID_ARGUMENT`. The limit is a whole number of milliseconds from 1; without it there is no limit. **What it cannot do:** it does not stop your function, which keeps running until it ends by itself (stop your own fetches and timers), and it cannot interrupt code that blocks the JavaScript thread (an endless loop, one huge query): the timer runs on that same thread, so the merge is aborted only when the thread is free again. For that, run the merge in a separate process that you can end.
 
 **Atomicity and `partial`.** Everything up to and including `validate` is all or nothing. Only the final commit step can be partial (DoltLite has no cross-file transaction): if one file fails after others committed, `mergeBack` throws `WorkspaceOperationError` with **`partial: true`** and one outcome per instance. Then **keep the workspace and its sandboxes** and call `mergeBack()` again: it skips the files already merged and finishes the rest. Discarding at that point would delete the unmerged files' work and leave the databases half-merged. `saveWork`, `syncFromSource` and `destroy` are likewise not atomic across files and safe to run again; `partial` tells you when they stopped half-way.
 
@@ -602,7 +605,7 @@ const decideOnConsole: Decide = async (conflicts) => {
 };
 ```
 
-**Telling refusals apart: `refusalOf(error)`.** A refused `mergeBack` can need different treatments; classify it first. It returns `"partial"` (finish with `mergeBack()`, never discard), `"rules"` (your `validate` said no: `error.problems`), `"constraints"` (fix these first: they also block a sync), `"schema"`, `"conflicts"` or `"other"` (not a `WorkspaceOperationError`):
+**Telling refusals apart: `refusalOf(error)`.** A refused `mergeBack` can need different treatments; classify it first. It returns `"partial"` (finish with `mergeBack()`, never discard), `"timeout"` (your `validate` ran past `validateTimeoutMs`: try again), `"rules"` (your `validate` said no: `error.problems`), `"constraints"` (fix these first: they also block a sync), `"schema"`, `"conflicts"` or `"other"` (not a `WorkspaceOperationError`):
 
 ```ts
 try { await ws.mergeBack({ validate }); }
@@ -634,6 +637,38 @@ catch (error) {
 - **Rules between databases** (`problems` from `validate`): there is no row conflict to read. `syncFromSource()` (clean), re-read, fix the objects (point the order at another customer, restore the record), write, save, merge.
 - **Decisions are data.** Log them with the conflicts (they are JSON) as the audit trail of who decided what, and write a `saveWork` message that says so.
 - **Giving up** is always possible: `destroy({ discard: true })` and the real data never saw your work.
+
+### 7.10 Database files and long-lived branches
+
+Plain functions on a file path: no workspace, no raw SQL. An **ordinary branch** is any branch that is not a sandbox.
+
+```ts
+import { listDatabases, listBranches, createBranch, renameBranch, deleteBranch, compareRevisions } from "doltlite-workspace";
+
+const { databases, problems } = await listDatabases("./data");      // [{ name, path }]; problems: [{ name, path, code, message }]
+const file = databases[0]!.path;
+const branches = await listBranches(file);                          // [{ name, head, latestCommitDate, dirty, isDefault }], no sandboxes
+
+await createBranch(file, "develop", { from: "main" });              // from: an ordinary branch or a full 40-character commit hash
+await createBranch(file, "feature/prices", { from: "develop" });    // use it as sourceBranch / defaultSourceBranch of a workspace
+await renameBranch(file, "feature/prices", "feature/price-list");
+
+const c = await compareRevisions(file, "develop", "feature/price-list", { includeRows: true, limit: 50 });
+// { before: { revision, commit }, after: { revision, commit }, identical,
+//   tables: [{ name, previousName?, change, rowsAdded, rowsRemoved, rowsModified, schemaChanged, primaryKeyChanged?, rows?, rowsUnavailable? }],
+//   schema: [{ kind, name, change, before, after }] }
+
+await deleteBranch(file, "feature/price-list");                     // UNMERGED_WORK if commits or edits would be lost; { force: true } to lose them
+```
+
+- **`listDatabases(folder)`** looks only in that folder, not in subfolders. Text files, stock SQLite files, empty files and lock files are left out. A damaged database or an unreadable file is in `problems` and hides nothing. It changes nothing.
+- **`listBranches(file, { prefix? })`** works while workspaces have the file attached. A sandbox made by this version is recognized whatever its prefix; one made by an older version only by `prefix` (default `ws-`).
+- **`createBranch`** starts at the *committed* tip: uncommitted edits of `from` are not copied. Names are ASCII; upper and lower case count as the same name.
+- **`renameBranch`** keeps commits, data and uncommitted edits. A connection of yours that is parked on the old name can still read, but its writes fail: close it first.
+- **`deleteBranch`** refuses with `UNMERGED_WORK` when the branch has uncommitted edits or commits that no other ordinary branch has. `force: true` deletes it anyway.
+- **What is protected, also with `force`:** `main` and the default branch (`BRANCH_PROTECTED`), sandboxes (`SANDBOX_NOT_ALLOWED`), and a branch that live sandboxes were made from (`BRANCH_IN_USE`; a closed workspace's sandbox is live until it is deleted). A sandbox made by an older version does not record its source, so it blocks renaming and deleting every branch until you delete it or attach it once with `resume: true`.
+- **How the source is recorded:** `attachInstance` writes one DoltLite tag per sandbox, `doltlite-workspace/source/<sandbox>`, and ending the sandbox removes it. Ignore these tags in `dolt_tags`, and do not delete them by hand.
+- **`compareRevisions(file, before, after, { tables?, includeRows?, limit?, offset? })`** compares two branches or commits of one file directly. `added` means "only in `after`"; swapping the two swaps additions and removals. Only committed data is compared. A sandbox may be a side. Without `includeRows` you get counts only; with it, at most `limit` rows per table (default 100, page with `offset`), each with `from_<col>` (before) and `to_<col>` (after) for the columns of both sides, `null` where a side does not have the column. It differs from `ws.diff`, which shows only what a sandbox changed since it was copied. The rows of a table named `stat` or `summary` cannot be listed (`rowsUnavailable: true`); its counts are right. After a change of a table's primary key (`primaryKeyChanged: true`) rows whose key changed count as removed and added again (in a table named `stat` or `summary`, all rows do). A renamed table is reported as `renamed` only when its columns stayed the same and no other removed table has the same columns; otherwise the old name is `removed` and the new one `added`.
 
 ---
 
@@ -1192,7 +1227,7 @@ A schema conflict blocks both `mergeBack` and `syncFromSource`, and neither a pl
 
 **Ignored tables:** tables matched by `dolt_ignore` are never saved or merged; `status()` reports their content as `ignoredChanges: true`, and `destroy` treats it as unmerged work unless you pass `discard: true`.
 
-**Driver versions:** the library verifies the installed driver at run time (a dozen probe statements under `EXPLAIN`, never executed). If a newer driver changes behavior the guard depends on, `attachInstance` fails with `UNSUPPORTED_DRIVER` and tells you which version was verified (`0.51.15`).
+**Driver versions:** the library accepts exactly the driver version it was verified with (`0.51.15`); a newer one needs a new release of this library. It also verifies the installed driver at run time (a dozen probe statements under `EXPLAIN`, never executed). If another driver was forced in and behaves differently where the guard depends on it, `attachInstance` fails with `UNSUPPORTED_DRIVER` and tells you which version was verified (`0.51.15`).
 
 **Platform note (Windows):** DoltLite cannot see that another connection has a branch checked out, so deleting a branch may succeed although another connection is parked on it. The library's own unmerged-work guard is unaffected.
 
@@ -1246,6 +1281,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `reports` | For merges and syncs: one `ConflictReport` per instance. |
 | `partial` | `true` when some instances completed and others failed: the files are in different states. Do not discard; run the same call again. |
 | `problems` | For a `mergeBack` refused by its `validate` hook: the problems it returned. Empty otherwise. |
+| `timedOut` | `true` when `validate` ran past `validateTimeoutMs`. Nothing was committed; the same call can be tried again. |
 
 | `code` | Meaning and what to do |
 |---|---|
@@ -1264,6 +1300,13 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `FILE_IN_USE` | `compactDatabase` refuses because a connection in this process has the file open (an attached or closed-but-not-yet workspace, a standalone instance). Close or destroy them, then run it again. Nothing was changed. |
 | `NOT_A_DOLTLITE_DATABASE` / `UNSUPPORTED_DATABASE` | A plain SQLite file, a file that is not a database at all, an in-memory or temp database, or one using `dolt_nonlocal_tables`. Raised by every call that opens a database file (`attachInstance`, `listSandboxes`, `deleteSandboxes`, `compactDatabase`, a standalone `DoltLiteInstance` with or without a branch), before the driver touches it; nothing is created next to the file. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot be guarded. Install the verified version or update the library. |
+| `FOLDER_NOT_FOUND` / `FILE_UNREADABLE` | `listDatabases`: the folder does not exist / the folder (or, in `problems`, one file) cannot be read. |
+| `BRANCH_EXISTS` / `BRANCH_MISSING` | The new name is taken (upper and lower case count as the same) / the branch to rename or delete does not exist. |
+| `INVALID_BRANCH_NAME` | A new branch name is not valid (ASCII only, no spaces, at most 200 characters, ...) or starts with the sandbox prefix. |
+| `BRANCH_PROTECTED` | `main` and the database's default branch cannot be renamed or deleted. |
+| `BRANCH_IN_USE` | Live sandboxes were made from the branch, or a sandbox does not record its source. The message names them: end them first. |
+| `REVISION_MISSING` | `createBranch` or `compareRevisions` was given something that is neither a branch nor a full commit hash of the file. |
+| `SANDBOX_NOT_ALLOWED` | A branch call was given a sandbox. End sandboxes with `destroy`, `detachInstance` or `deleteSandboxes`. |
 | `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, a missing folder, a branch name without the sandbox prefix for `deleteSandboxes`…). |
 
 `retryable === true` (busy database): start the whole call again (section 6). A merge conflict or a `validate` refusal is not an error to retry as is: `reports` and `problems` tell you what to fix.

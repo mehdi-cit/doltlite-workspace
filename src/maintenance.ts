@@ -6,6 +6,7 @@ import { LibraryError } from "./errors.js";
 import { DoltLiteInstance } from "./instance.js";
 import { DEFAULT_SANDBOX_PREFIX } from "./internal/naming.js";
 import { canonicalizePath, fileLabel, rejectUnsupportedPath } from "./internal/paths.js";
+import { forgetSandboxSource } from "./internal/sandbox-source.js";
 import { openConnectionCount } from "./internal/registry.js";
 
 export interface SandboxListOptions {
@@ -145,6 +146,9 @@ export async function deleteSandboxes(filePath: string, names: readonly string[]
         }
         try {
           await inst.execute("SELECT dolt_branch('-D', ?)", [name]);
+          const conn = inst.connection();
+          // the sandbox is gone: a failure to remove its record leaves a harmless leftover and must not fail the call
+          await conn.enqueue(() => forgetSandboxSource(conn, name)).catch(() => undefined);
           out.push({ name, status: "deleted" });
         } catch (e) {
           out.push({ name, status: "failed", detail: e instanceof Error ? e.message : String(e) });
