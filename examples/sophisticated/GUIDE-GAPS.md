@@ -1,6 +1,6 @@
 # GUIDE-GAPS: what `GUIDE.md` did not say (or said differently) while building this example
 
-Sources used: `GUIDE.md` and `sophisticated-example-plan.md` only. Nothing in `src/`, `dist/`, `node_modules/`, other tests or examples, `README.md`, `docs/`, `design/` was opened. Everything below was found by a compiler error, a test, or a printed result.
+Sources used: `GUIDE.md` and `sophisticated-example-plan.md` (the plan, since removed; `git show 754bbdf:sophisticated-example-plan.md`) only. Nothing in `src/`, `dist/`, `node_modules/`, other tests or examples, `README.md`, `docs/`, `design/` was opened. Everything below was found by a compiler error, a test, or a printed result.
 
 **Verdict:** no gap blocked the work, and no claim of the guide turned out to be wrong in behavior. Both milestones were built from the guide alone. The gaps are small (types, one plan inconsistency, a few "the guide is silent, my guess held" items). They are ordered by how much time they cost or could cost someone else.
 
