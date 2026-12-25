@@ -21,7 +21,8 @@
     "paths": {
       "doltlite-workspace": ["./src/index.ts"],
       "doltlite-workspace/mapper": ["./src/mapper/index.ts"],
-      "doltlite-workspace/hints": ["./src/hints/index.ts"]
+      "doltlite-workspace/hints": ["./src/hints/index.ts"],
+      "doltlite-workspace/isolated": ["./src/isolated/index.ts"]
     }
   },
   "include": ["src", "test", "vitest.config.ts"]
