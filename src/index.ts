@@ -18,6 +18,7 @@ export { doltliteAdapter } from "./adapter/doltlite-adapter.js";
 export type { IStatement, IDatabaseConnection, IDatabaseDriverAdapter } from "./adapter/types.js";
 export { WORKSPACE_ALLOWED_DOLT_FUNCTIONS } from "./internal/guard.js";
 export { WORKSPACE_AGENT_GUIDE } from "./agent-guide.js";
+export { GENERATED_SANDBOX_NAME, isValidSandboxName } from "./internal/naming.js";
 export { toJsonValue } from "./internal/json.js";
 export { LibraryError, WorkspaceOperationError } from "./errors.js";
 export type { LibraryErrorCode } from "./errors.js";

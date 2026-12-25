@@ -14,7 +14,9 @@ const EXPECTED_EXPORTS = [
   // ISSUE R-1: the conflict helpers every application used to copy, fault injection for app tests, and findSandbox
   "findSandbox", "readConflicts", "refusalOf", "resolveConflicts", "setFaultHook",
   // database files, ordinary branches and comparisons without a workspace (DEVIATIONS 38)
-  "listDatabases", "listBranches", "createBranch", "renameBranch", "deleteBranch", "compareRevisions"
+  "listDatabases", "listBranches", "createBranch", "renameBranch", "deleteBranch", "compareRevisions",
+  // the sandbox-name format, for applications that validate a stored name
+  "GENERATED_SANDBOX_NAME", "isValidSandboxName"
 ];
 
 /** Public methods per class (spec section 5). */

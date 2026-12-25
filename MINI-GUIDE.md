@@ -118,7 +118,7 @@ await ws.attachInstance("products", `${dataDir}/products.db`);
 await ws.attachInstance("orders", `${dataDir}/orders.db`);
 ```
 
-- The sandbox name must start with the prefix `ws-` (`INVALID_SANDBOX_NAME` otherwise). Without `sandboxBranchName` a random one is generated (fine for short work, not resumable).
+- The sandbox name must start with the prefix `ws-` and be a valid branch name (no spaces, none of `:?[\^~*`, no `..`; use ASCII), else `INVALID_SANDBOX_NAME`. `isValidSandboxName(name)` checks a stored name with the library's rules (DoltLite can still refuse a non-ASCII name or one with `//` at attach). Without `sandboxBranchName` the name is `ws-` and 8 random characters from `a-z0-9` (`GENERATED_SANDBOX_NAME`, default prefix only): fine for short work, not resumable.
 - `attachInstance(id, path, { resume?: true })`: without `resume` the sandbox must not exist yet (`SANDBOX_EXISTS`); with `resume: true` it must exist (`SANDBOX_MISSING`). Each file at most once per workspace. A missing file is `FILE_NOT_FOUND` (attach never creates files); a file that is not a DoltLite database (a text file, a stock SQLite file, an empty file) is `NOT_A_DOLTLITE_DATABASE`, and nothing is created next to it.
 - `ws.sandboxBranchName` gives the name in use.
 
@@ -579,7 +579,7 @@ Sandboxes live **in the database files**, together with their saved commits **an
 
 **The record** (for example `data/session.json`): `{ sandboxBranchName, databases, pendingPartial, createdAt, updatedAt }`.
 
-1. **Choose a fixed sandbox name** (`ws-` plus random hex) when a session starts, and **write the record before the first `attachInstance`** (write a temp file, then rename it over the record, so it is never half written). A crash at any later point is then resumable.
+1. **Choose a fixed sandbox name** (`ws-` plus 8 random characters from `a-z0-9`) when a session starts, and **write the record before the first `attachInstance`** (write a temp file, then rename it over the record, so it is never half written). A crash at any later point is then resumable.
 2. **Checkpoint after every edit**: run the edit's statements (one `executeBatch` per database), then `saveWork("edit: <what>")`. With `executeBatch` an edit is either fully in the sandbox or not at all, and with the checkpoint it is committed at once.
 3. **Update the record** whenever `pendingPartial` changes (set it on a `partial` merge, clear it on success).
 4. **Planned stop** (shutdown, deploy, restart in the same process): `saveWork` (if anything is unsaved), then **`await ws.close()`**. It closes the connections (so the files can be moved or deleted, also on Windows) and keeps every sandbox. **Never `destroy` here.** `close` is also correct after a partial merge.
@@ -710,7 +710,7 @@ Library refusals are `LibraryError` with a `code`. Multi-instance calls (`mergeB
 | `FILE_NOT_FOUND` | The file does not exist (attach never creates). |
 | `NOT_A_DOLTLITE_DATABASE` | Not a DoltLite database (text, stock SQLite, empty). Raised by every call that opens a file (attach, housekeeping, standalone connections with or without a branch). Nothing is created or changed. Report that database as unusable. |
 | `SANDBOX_EXISTS` / `SANDBOX_MISSING` | Attach without / with `resume` on a sandbox that does / does not exist (section 14). |
-| `INVALID_SANDBOX_NAME` | The sandbox name does not start with `ws-`. |
+| `INVALID_SANDBOX_NAME` | The sandbox name does not start with `ws-`, or is not a valid branch name (section 4). |
 | `UNSAVED_WORK` | `saveWork` before `mergeBack`, `previewMerge` or `syncFromSource`. |
 | `SOURCE_DIRTY` | Someone left uncommitted changes on main; they must commit or discard them. Report it, never work around it. |
 | `UNMERGED_WORK` | `destroy`/`detachInstance` would lose work: merge, or pass `discard: true` deliberately. |

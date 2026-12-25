@@ -82,6 +82,7 @@ New:
 - **Database files and ordinary branches:** `listDatabases`, `listBranches`, `createBranch`, `renameBranch`, `deleteBranch` (see [API at a glance](#api-at-a-glance), GUIDE 7.10).
 - **Comparing two branches or commits:** `compareRevisions` (GUIDE 7.10).
 - **A time limit for your own rules:** `mergeBack({ validate, validateTimeoutMs })`.
+- **Checking a sandbox name:** `isValidSandboxName` and `GENERATED_SANDBOX_NAME` (GUIDE 4).
 
 Changed behaviour, to check when you update an existing application:
 
@@ -164,6 +165,7 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `compareRevisions(path, before, after, { tables?, includeRows?, limit?, offset? })` | What differs between two branches or commits of one file: rows added, removed and modified per table, and the schema differences. |
 | `readConflicts(ws, preview)`, `refusalOf(error)` | Orientation-free conflict records (three versions, per-column defaults, what a whole-row choice would undo) and the kind of a refused merge. |
 | `resolveConflicts(ws, conflicts, decisions)` | Per-column (or whole-row) resolution by rebasing, then merge; JSON decisions checked strictly, so they may come from a UI or an LLM. |
+| `isValidSandboxName(name, prefix?)`, `GENERATED_SANDBOX_NAME` | Whether a workspace accepts a sandbox name (DoltLite can still refuse a non-ASCII one or one with `//` at attach), and the pattern of names generated with the default prefix. |
 | `setFaultHook(ws, hook)` | Tests only: make a merge fail at a precise point (a real partial merge, a crash after prepare or commit). |
 | `new DoltLiteInstance(path, adapter, options?)` | Standalone, unguarded use of one file for the host's own tooling. |
 
@@ -207,7 +209,7 @@ await ws.attachInstance("notes", file); // createDatabase returns the canonical 
 ## Branches and naming
 
 - **Source branch** is resolved in strict order: `attachInstance(…, { sourceBranch })`, then `{ config: { defaultSourceBranch } }`, then `new Workspace({ defaultSourceBranch })`. If none gives a name, `NO_SOURCE_BRANCH`. A branch that does not exist is `SOURCE_BRANCH_MISSING`.
-- **Sandbox naming.** Every sandbox name starts with a prefix (`ws-` by default, `sandboxPrefix`). Generated names look like `ws-k3f9a2xq`. A custom `sandboxBranchName` is used verbatim but must start with the prefix, otherwise `INVALID_SANDBOX_NAME`. The prefix is the only signal, stored nowhere, by which other tools (the hints module, cleanup scripts) recognize a workspace's branch, and it lets them compare with `substr` instead of guessing. All instances of a workspace share one sandbox name. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
+- **Sandbox naming.** Every sandbox name starts with a prefix (`ws-` by default, `sandboxPrefix`). Generated names are the prefix and 8 characters from `a-z0-9`, like `ws-k3f9a2xq`. A custom `sandboxBranchName` is used verbatim but must start with the prefix and be a valid branch name, otherwise `INVALID_SANDBOX_NAME`; `isValidSandboxName` checks a name with the same rules (GUIDE 4). The prefix is the only signal, stored nowhere, by which other tools (the hints module, cleanup scripts) recognize a workspace's branch, and it lets them compare with `substr` instead of guessing. All instances of a workspace share one sandbox name. A sandbox starts at the source's **committed** tip; uncommitted edits on the source are not included.
 - **File paths** are plain file system paths. `file:` URIs are refused (`INVALID_ARGUMENT`), `:memory:` and temp databases are `UNSUPPORTED_DATABASE`, a missing file is `FILE_NOT_FOUND` (attach never creates one; use `createDatabase`), and a stock SQLite file is `NOT_A_DOLTLITE_DATABASE`. Paths and branch names may contain `@`; the library keeps them as separate fields.
 
 ## Transactions: what one call means
@@ -342,7 +344,7 @@ Library errors have a `code`:
 |---|---|
 | `NO_SOURCE_BRANCH` / `SOURCE_BRANCH_MISSING` | No source branch resolved / it does not exist. |
 | `SANDBOX_EXISTS` / `SANDBOX_MISSING` | The sandbox already exists (use `resume`) / `resume` was requested but it does not exist. |
-| `INVALID_SANDBOX_NAME` | A custom name does not start with the prefix. |
+| `INVALID_SANDBOX_NAME` | A custom name does not start with the prefix, or is not a valid branch name. |
 | `UNSAVED_WORK` / `SOURCE_DIRTY` | Uncommitted sandbox changes / uncommitted changes on a source branch. |
 | `UNMERGED_WORK` | `detachInstance` / `destroy` would delete work that is not merged (commits, uncommitted changes, or content in ignored tables). |
 | `TRANSACTION_CONTROL_NOT_ALLOWED` / `NOT_ALLOWED_IN_WORKSPACE` | The guard refused transaction control / any other refused function, table or action (named in the message). |

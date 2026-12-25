@@ -3,6 +3,11 @@ import { LibraryError } from "../errors.js";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 export const DEFAULT_SANDBOX_PREFIX = "ws-";
+/**
+ * The names the library generates with the DEFAULT prefix: `ws-` and 8 characters from a-z0-9. It is not the rule for custom names
+ * or for another `sandboxPrefix`: use `isValidSandboxName` to check a name.
+ */
+export const GENERATED_SANDBOX_NAME = /^ws-[a-z0-9]{8}$/;
 
 /** A random id of 8 lowercase letters and digits (spec 14). */
 function randomId(): string {
@@ -68,4 +73,18 @@ export function resolveSandboxName(options: { sandboxBranchName?: string | undef
   const violation = branchNameViolation(custom);
   if (violation !== undefined) throw new LibraryError("INVALID_SANDBOX_NAME", `The sandbox branch name ${JSON.stringify(custom.slice(0, 60))} is not valid: ${violation}.`);
   return { prefix, name: custom };
+}
+
+/**
+ * Whether `new Workspace({ sandboxBranchName: name, sandboxPrefix: prefix })` accepts the name. Never throws. DoltLite can still
+ * refuse an accepted name at `attachInstance` (`INVALID_SANDBOX_NAME`), for example one with non-ASCII characters or with `//`.
+ */
+export function isValidSandboxName(name: string, prefix: string = DEFAULT_SANDBOX_PREFIX): boolean {
+  if (typeof name !== "string") return false; // undefined would make resolveSandboxName generate a name
+  try {
+    resolveSandboxName({ sandboxBranchName: name, sandboxPrefix: prefix });
+    return true;
+  } catch {
+    return false; // the refusal is the answer: the rules live in resolveSandboxName only
+  }
 }

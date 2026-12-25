@@ -3,7 +3,7 @@ import { LibraryError } from "../../src/errors.js";
 import { assertNonNegativeInt, isCommitHash, isOnlyTrivia, quoteIdent, remainderAfter, skipTrivia } from "../../src/internal/sql.js";
 import { integerToResult, normalizeInteger, normalizeRow, toJsonValue } from "../../src/internal/json.js";
 import {
-  DEFAULT_SANDBOX_PREFIX, branchNameViolation, generateSandboxName, resolveSandboxName, validatePrefix
+  DEFAULT_SANDBOX_PREFIX, GENERATED_SANDBOX_NAME, branchNameViolation, generateSandboxName, isValidSandboxName, resolveSandboxName, validatePrefix
 } from "../../src/internal/naming.js";
 
 describe("sql helpers", () => {
@@ -146,6 +146,46 @@ describe("naming", () => {
     expect(() => resolveSandboxName({ sandboxBranchName: "mine" })).toThrow();
     try { resolveSandboxName({ sandboxBranchName: "mine" }); } catch (e) { expect((e as LibraryError).code).toBe("INVALID_SANDBOX_NAME"); }
     try { resolveSandboxName({ sandboxBranchName: "ws-x", sandboxPrefix: "other-" }); } catch (e) { expect((e as LibraryError).code).toBe("INVALID_SANDBOX_NAME"); }
+  });
+
+  it("GENERATED_SANDBOX_NAME describes what the generator makes with the default prefix, and only that", () => {
+    for (let i = 0; i < 1000; i++) {
+      const name = resolveSandboxName({}).name;
+      expect(GENERATED_SANDBOX_NAME.test(name), name).toBe(true);
+      expect(isValidSandboxName(name)).toBe(true);
+    }
+    expect(GENERATED_SANDBOX_NAME.flags).toBe(""); // no g or y: test() must not remember a position
+    for (const other of ["ws-mine", "ws-abcdefg", "ws-abcdefghi", "ws-ABCDEFGH", "xws-abcdefgh", "ws-abcdefgh\n", "agent/abcdefgh"]) {
+      expect(GENERATED_SANDBOX_NAME.test(other), JSON.stringify(other)).toBe(false);
+    }
+  });
+
+  const sandboxNames: [name: string, prefix: string | undefined, valid: boolean][] = [
+    ["ws-mine", undefined, true], ["ws-k3f9a2xq", undefined, true], ["ws-feature/x@y", undefined, true], ["ws-", undefined, true],
+    ["agent/one", "agent/", true], ["ws-mine", "ws-", true],
+    ["mine", undefined, false], ["", undefined, false], ["WS-mine", undefined, false], ["ws-a b", undefined, false], ["ws-a..b", undefined, false],
+    ["ws-a.lock", undefined, false], ["ws-a.", undefined, false], ["ws-a/", undefined, false], ["ws-a/.b", undefined, false], ["ws-a:b", undefined, false],
+    ["ws-a@{b", undefined, false], ["ws-mine", "agent/", false],
+    // a prefix no branch name can start with
+    ["ws-mine", "", false], ["a b-x", "a b-", false],
+    // refused by DoltLite only when a file is attached, not by these rules
+    ["ws-é", undefined, true], ["ws-a//b", undefined, true]
+  ];
+  for (const [name, prefix, valid] of sandboxNames) {
+    it(`isValidSandboxName agrees with resolveSandboxName: ${JSON.stringify(name)} with prefix ${JSON.stringify(prefix)}`, () => {
+      expect(isValidSandboxName(name, prefix)).toBe(valid);
+      const resolve = () => resolveSandboxName({ sandboxBranchName: name, sandboxPrefix: prefix });
+      if (valid) expect(resolve().name).toBe(name);
+      else expect(resolve).toThrow(LibraryError);
+    });
+  }
+
+  it("isValidSandboxName answers false, and never throws, for what is not a string", () => {
+    const hostile = { startsWith: () => true, toString: () => { throw new Error("no"); } };
+    for (const bad of [undefined, null, 5, {}, ["ws-a"], new String("ws-a"), Symbol("ws-a"), hostile]) {
+      expect(isValidSandboxName(bad as unknown as string)).toBe(false);
+    }
+    for (const badPrefix of [5, {}, Symbol("ws-"), hostile]) expect(isValidSandboxName("ws-a", badPrefix as unknown as string)).toBe(false);
   });
 
   it("generates a name when none is given and defaults the prefix", () => {

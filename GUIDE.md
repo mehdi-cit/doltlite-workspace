@@ -151,7 +151,7 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 | Option | Meaning |
 |---|---|
 | `defaultSourceBranch` | The branch sandboxes are copied from and merge back into, unless an instance says otherwise. |
-| `sandboxBranchName` | Use this exact sandbox name (must start with the prefix, else `INVALID_SANDBOX_NAME`). Default: a generated `ws-xxxxxxxx`. Needed to resume after a crash. |
+| `sandboxBranchName` | Use this exact sandbox name. Default: a generated name, the prefix and 8 characters from `a-z0-9` (`ws-k3f9a2xq`). A custom name must start with the prefix and be a valid branch name, else `INVALID_SANDBOX_NAME` (format below; check with `isValidSandboxName`). Needed to resume after a crash. |
 | `sandboxPrefix` | Prefix of sandbox names (default `ws-`). Housekeeping and hints recognize workspace branches by it. |
 | `busyTimeoutMs` | How long the library retries a busy database before giving up (default 5000). |
 | `committer` | `{ name, email? }` recorded on every commit and merge commit. Set it: otherwise history says `doltlite`. |
@@ -193,10 +193,18 @@ Result shapes (all plain JSON):
 - `listSandboxes(path, { sourceBranch?, prefix? })`, `findSandbox(name, { id: path, ... }, options?)`, `deleteSandboxes(path, names, { sourceBranch?, prefix?, force? })`, `compactDatabase(path)`: housekeeping (section 7.8 and 12).
 - `listDatabases(folder)`, `listBranches(path, { prefix? })`, `createBranch(path, name, { from, prefix? })`, `renameBranch(path, name, newName, { prefix? })`, `deleteBranch(path, name, { force?, prefix? })`, `compareRevisions(path, before, after, { tables?, includeRows?, limit?, offset? })`: database files, ordinary branches and comparisons, without a workspace (section 7.10).
 - `readConflicts(ws, preview, direction?)`, `resolveConflicts(ws, conflicts, decisions, { validate?, validateTimeoutMs?, message? })`, `refusalOf(error)`: reading, resolving and classifying conflicts (section 7.9).
+- `isValidSandboxName(name, prefix?)`, `GENERATED_SANDBOX_NAME`: the sandbox-name format (below).
 - `setFaultHook(ws, hook)`: **for tests only**, injects a failure at a precise point of a merge (section 11).
 - `new DoltLiteInstance(path, adapter, options?)` with `doltliteAdapter`: a **standalone, unguarded** connection to one file, for your own tooling (reading a real branch, verifying, simulating a colleague in tests). See the table below.
 - `LibraryError` (has `code`), `WorkspaceOperationError` (has `operation`, `outcomes`, `reports`, `partial`, `problems`), `toJsonValue(value)`, `WORKSPACE_ALLOWED_DOLT_FUNCTIONS`, `WORKSPACE_AGENT_GUIDE`.
 - Types: `WorkspaceOptions`, `LogCommit`, `MergeBackOptions`, `MergeValidationView`, `MergeValidator`, `ResolutionPlan`, `MergePreview`, `ConflictReport`, `InstanceOutcome`, `AgentWorkspace`, and the others named in the tables above.
+
+### The sandbox-name format
+
+- A custom name must start with the prefix (`ws-` by default) and be a valid branch name: no spaces or control characters, none of `:?[\^~*`, no `..`, no `@{`, no leading or trailing `/`, no trailing `.`, no part between slashes that starts with `.` or ends in `.lock`, not 40 hex characters.
+- `isValidSandboxName(name, prefix = "ws-")` applies exactly the rules of `new Workspace({ sandboxBranchName })`, returns `false` for anything else (also a value that is not a string) and never throws. Use it to validate a stored name. It accepts the prefix alone (`ws-`), as the constructor does.
+- DoltLite can still refuse an accepted name when the first file is attached (`INVALID_SANDBOX_NAME`, nothing changed), for example a name with non-ASCII characters or with `//`. Use ASCII names.
+- `GENERATED_SANDBOX_NAME` (`/^ws-[a-z0-9]{8}$/`) matches the names generated with the **default** prefix. It does not match custom names or names with another prefix: do not use it to validate those.
 
 ### Standalone `DoltLiteInstance` (your own tooling, no sandbox, no guard)
 
@@ -441,6 +449,7 @@ async function runJob(job: Job, work: (ws: Workspace) => Promise<void>, save: (j
 }
 ```
 
+- The fixed name is the prefix and your own characters, for example `ws-job-4711`; when you load it from storage, check it with `isValidSandboxName` (section 4, [The sandbox-name format](#the-sandbox-name-format)).
 - Store the job (with its **fixed sandbox name** and source branch) **before** the first attach; a different name or source branch on resume could merge into the wrong branch.
 - Make `work` idempotent: write absolute values (`UPDATE … SET qty = 5`), use `INSERT … ON CONFLICT DO UPDATE` or check-then-insert, or start from a clean sandbox (if the job is still `started`, `destroy({ discard: true })` the resumed sandbox first and re-attach fresh, so the work never runs twice on top of itself).
 - `mergeBack` and `syncFromSource` are idempotent: already-merged files are reported as `skipped`.
@@ -1364,7 +1373,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | `SOURCE_BRANCH_MISSING` | The source branch does not exist in that file. |
 | `SANDBOX_EXISTS` | The sandbox already exists. Use `resume: true` (crash recovery, 7.4) or another name. |
 | `SANDBOX_MISSING` | `resume` was requested but the sandbox does not exist. Attach without `resume`. |
-| `INVALID_SANDBOX_NAME` | A custom name does not start with the prefix. |
+| `INVALID_SANDBOX_NAME` | A custom name does not start with the prefix, or is not a valid branch name ([format](#the-sandbox-name-format)). |
 | `UNSAVED_WORK` | A sandbox has uncommitted changes. Call `saveWork`. |
 | `SOURCE_DIRTY` | A source branch has someone's uncommitted changes. They must commit or discard them. |
 | `UNMERGED_WORK` | `destroy`/`detachInstance` would delete unmerged work. Merge it, or pass `discard: true`. |
