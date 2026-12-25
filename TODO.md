@@ -1,5 +1,18 @@
 # TODO: remaining fixes and enhancements for doltlite-workspace
 
+> **Status 2026-12-25: every item is finished; nothing is left to do here.** #5 (license, versioning, publishing) was skipped by the user. The text below is the original plan, kept as a record.
+>
+> - **#7** done: 499b21d.
+> - **#8** done: 7a0dcf0.
+> - **#9** done: e6a89f6.
+> - **#10** done: 703dd41.
+> - **#11** done: executeBatch results, plus the exact id in executeInstance (2b75702).
+> - **#12** done: 28f1c6a. Decision of the user: no new call, because DoltLite has no read-only way to compute conflicts. The waits are measured and documented, and catching a busy preview is documented and tested.
+> - **#13** done: b524526.
+> - **#14** done: Bun removed; docs/BUN_CRASH.md and docs/repro/ stay as evidence for DoltLite #6632.
+>
+> What may come next: when DoltLite fixes one of the reported problems (`test-drive/DRIVER-CRASH.md`, `test-drive/upstream/`), follow `docs/DRIVER-UPGRADE.md`.
+
 This file is a work plan for an AI assistant (or a developer) to finish the remaining items **one at a time**. Each item says what to change, where, how to test it, which docs to update, and when it is done. Do them in the order given unless told otherwise, and **stop after each item** to report and wait for approval before starting the next.
 
 ## 0. Before you start
@@ -43,7 +56,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #7. Ship MINI-GUIDE.md in the package, and keep it consistent
+## #7. Ship MINI-GUIDE.md in the package, and keep it consistent (done)
 
 **Goal.** `MINI-GUIDE.md` is part of the published package, and a test fails when it drifts from the code (as `test/examples/guide.test.ts` does for `GUIDE.md`).
 
@@ -67,7 +80,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #8. Document and export the sandbox-name format
+## #8. Document and export the sandbox-name format (done)
 
 **Goal.** Applications can validate a sandbox name exactly as the library generates and accepts it, without guessing.
 
@@ -86,7 +99,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #9. Write down the durability guarantees
+## #9. Write down the durability guarantees (done)
 
 **Goal.** `GUIDE.md` states precisely what survives a process kill and what survives a power loss, and what that depends on.
 
@@ -107,7 +120,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #10. A checklist for upgrading the driver
+## #10. A checklist for upgrading the driver (done)
 
 **Goal.** A step-by-step document for moving to a new `@dolthub/doltlite` version, so that every assumption the library makes about the driver is re-checked.
 
@@ -130,7 +143,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #11. executeBatch: return the rows of `RETURNING` statements
+## #11. executeBatch: return the rows of `RETURNING` statements (done)
 
 **Goal.** `executeBatch` returns per-statement results, so a batch can replace a sequence of `executeInstance` calls even when statements use `RETURNING`.
 
@@ -149,7 +162,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #12. A preview that does not block writers
+## #12. A preview that does not block writers (done)
 
 **Goal.** A review screen can ask "would this merge conflict?" without blocking other writers for the length of a full merge preparation.
 
@@ -169,7 +182,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #13. Benchmarks and documented limits
+## #13. Benchmarks and documented limits (done)
 
 **Goal.** Measured numbers for realistic sizes, so users know the library's limits.
 
@@ -194,7 +207,7 @@ This file is a work plan for an AI assistant (or a developer) to finish the rema
 
 ---
 
-## #14. Remove the Bun leftovers
+## #14. Remove the Bun leftovers (done)
 
 **Goal.** No mixed message: Bun is unsupported (the driver can crash it), so the repository should not look like it supports Bun.
 
