@@ -8,5 +8,5 @@
     "erasableSyntaxOnly": true,
     "paths": {}
   },
-  "include": ["ts", "realistic", "sophisticated"]
+  "include": ["ts", "always-on", "realistic", "sophisticated"]
 }

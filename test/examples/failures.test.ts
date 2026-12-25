@@ -1,4 +1,4 @@
-// The error handling the README tells applications to copy (examples/ts/_failures.ts), against real failures.
+// The error handling the README tells applications to copy (examples/always-on/failures.ts), against real failures.
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "../support/t.js";
@@ -12,7 +12,7 @@ import { doltliteAdapter } from "../../src/adapter/doltlite-adapter.js";
 import { DoltLiteInstance } from "../../src/instance.js";
 import { ProcessCrashedError } from "../../src/isolated/index.js";
 import { Workspace } from "../../src/workspace.js";
-import { attempt, explain, type Failure } from "../../examples/ts/_failures.js";
+import { attempt, explain, type Failure } from "../../examples/always-on/failures.js";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
 const readme = fs.readFileSync(path.join(root, "README.md"), "utf8").replace(/\r\n/g, "\n");
@@ -37,8 +37,8 @@ async function colleague(file: string, sql: string): Promise<void> {
 }
 
 describe("README: handling failures", () => {
-  it("shows exactly the code of examples/ts/_failures.ts", () => {
-    const code = fs.readFileSync(path.join(root, "examples", "ts", "_failures.ts"), "utf8").replace(/\r\n/g, "\n");
+  it("shows exactly the code of examples/always-on/failures.ts", () => {
+    const code = fs.readFileSync(path.join(root, "examples", "always-on", "failures.ts"), "utf8").replace(/\r\n/g, "\n");
     expect(codeBlocks(readme, "ts")).toContain(code);
   });
 

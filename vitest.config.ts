@@ -8,6 +8,7 @@ export default defineConfig({
     // the example application imports the package by name, as a consumer would; in tests that means the sources (most specific first)
     alias: [
       { find: /^doltlite-workspace\/mapper$/, replacement: path.join(here, "src", "mapper", "index.ts") },
+      { find: /^doltlite-workspace\/isolated$/, replacement: path.join(here, "src", "isolated", "index.ts") },
       { find: /^doltlite-workspace$/, replacement: path.join(here, "src", "index.ts") }
     ]
   },

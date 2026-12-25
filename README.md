@@ -68,7 +68,7 @@ The library is plain code you call: no server, no ORM, no network service, no LL
 Read these before you adopt the library.
 
 - **Your application has to handle the errors.** The library reports every failure, but only your application can tell the user and offer to try again. [Handling failures in your application](#handling-failures-in-your-application) has tested code to copy.
-- **The driver can end your process, rarely, without an exception.** No `try`/`catch` sees it. Any application that must stay up has to run the database work in a child process and be ready to repeat it: [When the driver crashes](#when-the-driver-crashes) shows how, with `doltlite-workspace/isolated`.
+- **The driver can end your process, rarely, without an exception.** No `try`/`catch` sees it. Any application that must stay up has to run the database work in a child process and be ready to repeat it: [When the driver crashes](#when-the-driver-crashes) shows how, with `doltlite-workspace/isolated`, and [Applications that must stay up](#applications-that-must-stay-up) is the complete pattern to copy.
 - **A power loss is not a process kill.** A killed process loses nothing that was acknowledged. After a power loss, macOS can lose the most recent commits, and several files are not atomic together. What is guaranteed, and what was not tested: [GUIDE, Durability](GUIDE.md#durability).
 - **A resolution plan replaces whole rows.** A `resolutions` choice decides a conflicting row as a whole. Suppose you changed a product's `price`, a colleague changed its `name` and its `price`, and you take `"sandbox"`. Your price wins, and **the colleague's new name is reverted without warning**, because DoltLite resolves a conflict row by row, not cell by cell. Changes to *different* columns that do not conflict merge cleanly without any plan. To keep both people's edits on a conflicting row, do not take `"sandbox"`. Instead, take `"source"` in `syncFromSource`, re-read the rows, apply your own change again in your objects, save and merge (GUIDE 7.9).
 - **Everything rests on DoltLite.** Branches, merges, conflict detection and the file format all come from [DoltLite](https://github.com/dolthub/doltlite) (`@dolthub/doltlite`, a young project before 1.0). The library accepts exactly the version it was verified with (`0.51.15`), refuses a driver whose behaviour breaks the execution guard (see [Driver versions](#driver-versions)), and its test suite records the merge behaviour it relies on. Still, if DoltLite changes its API or merge semantics, or stops being maintained, this library is affected the same way, and it has no other backend. A newer DoltLite version needs a new release of this library.
@@ -80,6 +80,7 @@ Read these before you adopt the library.
 New:
 
 - **[Handling failures in your application](#handling-failures-in-your-application):** which errors to expect, tested code to catch them, and the results that report a problem without throwing.
+- **[Applications that must stay up](#applications-that-must-stay-up):** a complete, tested pattern that survives crashes and restarts, does every request once, and always gives the user an answer with safe choices.
 - **Results per statement:** `executeBatch` also returns `results`, one entry per statement, with the rows of `RETURNING` and `SELECT` (GUIDE 5).
 - **Checking a sandbox name:** `isValidSandboxName` and `GENERATED_SANDBOX_NAME` (GUIDE 4).
 - **`MINI-GUIDE.md` is part of the package.**
@@ -351,6 +352,8 @@ This job lands exactly once wherever the process ends; a test kills it at 40 dif
 - The process starts at the first job, stays for the next ones, and does not keep your application running while it is idle. It also takes the driver's blocking work off your application's event loop.
 - A worker thread is not enough: a native crash ends every thread of the process.
 
+The complete pattern for an application, with stored requests and answers for the user: [Applications that must stay up](#applications-that-must-stay-up).
+
 Without `JobProcess`, the same rules hold with any supervisor (a container platform, `pm2`, a queue worker): restart the process, and make the interrupted work safe to repeat.
 
 ## Atomicity limits
@@ -395,7 +398,7 @@ The library never hides a failure: a call that could not do its work throws, and
 2. **After a failure, keep the sandbox.** The user's edits are in it, so they can correct them or try again. `destroy({ discard: true })` belongs only where the user says "throw it away", never in a `finally` around work a person did.
 3. **At every start, look for interrupted work** (below). After a crash or a power loss nobody is there to catch an error.
 
-The following file does the catching. Copy it from [`examples/ts/_failures.ts`](examples/ts/_failures.ts); the test suite runs it against real failures.
+The following file does the catching. Copy it from [`examples/always-on/failures.ts`](examples/always-on/failures.ts); the test suite runs it against real failures.
 
 ```ts
 // failures.ts: copy this file into your application. It turns every failure into something the application can act on.
@@ -482,7 +485,7 @@ Use it for every call that can fail:
 
 ```ts
 const merged = await attempt(() => ws.mergeBack({ validate }), (failure) => {
-  log.error({ next: failure.next, details: failure.details });   // for you; it can contain table names and values
+  log.error({ next: failure.next });                             // for you; `details` can contain personal data: remove it first
   showToUser(failure.message);                                   // for the user
 });
 if (!merged.ok) return;       // the sandbox still holds the work: the user can correct, decide or try again
@@ -500,7 +503,7 @@ What to offer the user for each `next`:
 | `correct` | your `validate` rules, or a UNIQUE, NOT NULL, CHECK or foreign key constraint | Show `details` next to the fields. The user edits; then `saveWork` and `mergeBack` again. |
 | `report` | a mistake in the code, a missing or damaged file, the wrong driver version, or anything unknown | Log it and alert a developer. Tell the user that the change was not saved. |
 
-**The driver crash is the one failure this cannot catch**, because the process is gone. If your application has to stay up, run the database work through `JobProcess` ([When the driver crashes](#when-the-driver-crashes)). `attempt(() => db.run(...), onFailure)` works the same way: the crash arrives as `check`, and the job's own errors keep their class.
+**The driver crash is the one failure this cannot catch**, because the process is gone. If your application has to stay up, run the database work through `JobProcess` ([When the driver crashes](#when-the-driver-crashes)). `attempt(() => db.run(...), onFailure)` works the same way: the crash arrives as `check`, and the job's own errors keep their class. The complete pattern: [Applications that must stay up](#applications-that-must-stay-up).
 
 **Find interrupted work at every start**, before any workspace is open (pass `{ sourceBranch }` if yours is not `main`; a damaged or missing file throws, so handle that per file):
 
@@ -526,6 +529,344 @@ for (const file of databaseFiles) {
 | `status` | `sourceMissing` | A source branch that somebody deleted. |
 | `diff`, `compareRevisions` | `rowsUnavailable`, and the counts against the rows you got | Changes that are counted but not listed. |
 | `mergeBack({ force })` and `resolutions` | your choice, before the call | The losing side of a whole row is dropped without a message ([Caveats](#caveats)). `resolveConflicts` works per column. |
+
+## Applications that must stay up
+
+This is the complete pattern for a server, a desktop application or a worker that runs for months. It joins the two sections above: the database work runs in a `JobProcess`, every failure is caught, and **the user always gets an answer: saved, still working, or not saved with the choices that are safe at that moment.** The test suite runs the first three files with processes that are killed before the work, after the merge and again and again; `app.ts` is type checked.
+
+What makes it safe:
+
+| Danger | What prevents it |
+|---|---|
+| The driver crashes | Only the child process ends. The job is repeated in a new one. |
+| Your application crashes, is updated, or the power fails | The request was written to the journal before the work started. `recover()` finishes it at the next start. |
+| The work is done twice (a repeat after a crash, a double click) | The job's id is stored in the same merge as its work, and one id runs once at a time. |
+| A colleague's change is overwritten silently | The job compares what the user saw with what is there now, and lets the user choose. |
+| "Dropped", although it was saved | `giveUp` looks into the database first, and says so when the change had already been saved. |
+| A user waits for ever | After `answerWithinMs` the answer is "working"; the same request sent again gives the result. |
+| Nobody notices a failure | Every one reaches the user as an answer and your monitoring as a `log` event. |
+
+The four files are in [`examples/always-on`](examples/always-on). Copy them; `changePrice` is the part to replace by your own jobs.
+
+**1. `failures.ts`** is the file shown in [Handling failures in your application](#handling-failures-in-your-application).
+
+**2. `db-jobs.ts`: the database work, in the child process**
+
+```ts
+// db-jobs.ts: the database work. It runs in the child process of JobProcess, so a crash of the driver ends only that process.
+// Every exported function is a job. A job may be started again at any time: it finds out by itself whether it is already done.
+import { Workspace, deleteSandboxes, listSandboxes, refusalOf } from "doltlite-workspace";
+import type { JobContext } from "doltlite-workspace/isolated";
+
+// The database needs this table, once:  CREATE TABLE applied_jobs(job_id TEXT PRIMARY KEY);
+// The path comes from your configuration, never from a request.
+const databaseFile = (): string => {
+  const file = process.env.SHOP_DB;
+  if (file === undefined) throw new Error("SHOP_DB is not set.");
+  return file;
+};
+
+/** `seen` is the price the user had on the screen: the job uses it to notice that somebody else changed it meanwhile. */
+export interface PriceChange { sku: string; price: number; seen: number }
+
+export type JobAnswer =
+  | { state: "saved" }
+  | { state: "changed"; current: number }       // somebody else was faster: the user has to choose
+  | { state: "refused"; problems: string[] };   // the user has to correct the input
+
+/** Do `work` in a fresh sandbox made for this job. The input is stored by the caller, so the sandbox can always be thrown away. */
+async function inSandbox<T>(jobId: string, work: (ws: Workspace) => Promise<T>): Promise<T> {
+  const sandboxBranchName = `ws-${jobId}`;
+  await deleteSandboxes(databaseFile(), [sandboxBranchName], { force: true }); // left by an attempt that was cut off
+  const ws = new Workspace({ defaultSourceBranch: "main", sandboxBranchName });
+  try {
+    await ws.attachInstance("shop", databaseFile());
+    return await work(ws);
+  } finally {
+    await ws.destroy({ discard: true });
+  }
+}
+
+const isApplied = async (ws: Workspace, jobId: string): Promise<boolean> =>
+  (await ws.queryInstance("shop", "SELECT 1 FROM applied_jobs WHERE job_id = ?", [jobId])).length > 0;
+
+export async function changePrice({ sku, price, seen }: PriceChange, { jobId }: JobContext): Promise<JobAnswer> {
+  for (let round = 1; ; round++) {
+    try {
+      return await inSandbox(jobId, async (ws): Promise<JobAnswer> => {
+        if (await isApplied(ws, jobId)) return { state: "saved" };              // an earlier attempt had merged
+        if (!Number.isSafeInteger(price) || price <= 0) return { state: "refused", problems: ["The price must be a whole number above 0."] };
+        const [row] = (await ws.queryInstance("shop", "SELECT price FROM products WHERE sku = ?", [sku])) as { price: number }[];
+        if (row === undefined) return { state: "refused", problems: ["This product does not exist (any more)."] };
+        if (row.price !== seen) return { state: "changed", current: row.price };
+        await ws.executeBatch("shop", [
+          { sql: "UPDATE products SET price = ? WHERE sku = ?", params: [price, sku] },
+          { sql: "INSERT INTO applied_jobs(job_id) VALUES (?)", params: [jobId] }  // in the same merge as the work
+        ]);
+        await ws.saveWork(`job ${jobId}`);
+        await ws.mergeBack();
+        return { state: "saved" };
+      });
+    } catch (error) {
+      // somebody merged the same row in this very moment: start again from their data, and the check of `seen` finds it
+      if (refusalOf(error) !== "conflicts" || round === 3) throw error;
+    }
+  }
+}
+
+/** Before a job is dropped: was it saved after all? Also removes what a cut-off attempt left behind. */
+export async function wasSaved(_input: unknown, { jobId }: JobContext): Promise<boolean> {
+  const saved = await inSandbox(jobId, (ws) => isApplied(ws, jobId));
+  if ((await listSandboxes(databaseFile())).some((s) => s.name === `ws-${jobId}`)) throw new Error("The sandbox of the job is still there.");
+  return saved;
+}
+```
+
+**3. `db-service.ts`: accepts requests, keeps them, and answers**
+
+```ts
+// db-service.ts: runs in your application. It accepts work, survives crashes, and always has an answer for the user.
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { JobProcess, type JobProcessOptions } from "doltlite-workspace/isolated";
+import { attempt, type Failure } from "./failures.ts";
+import type { JobAnswer } from "./db-jobs.ts";
+
+export type Choice = "tryAgain" | "edit" | "useMine" | "keepTheirs" | "giveUp";
+
+/** What the user is told. Every request ends in one of these; none ends in silence. */
+export type Answer =
+  | { state: "saved" | "dropped"; jobId: string; message: string }
+  | { state: "working"; jobId: string; message: string }       // send the same request again to ask for the result
+  | { state: "open"; jobId: string; message: string; choices: Choice[]; details: string[]; theirs?: number };
+
+/** Choices that cannot lose or double anything. There is no "edit" where the first version may already have been saved. */
+const CHOICES: Record<Failure["next"], Choice[]> = {
+  repeat: ["tryAgain", "giveUp"],
+  finish: ["tryAgain"],
+  check: ["tryAgain", "giveUp"],   // both find out first whether it was saved
+  decide: ["tryAgain", "giveUp"],
+  correct: ["edit", "giveUp"],
+  report: ["tryAgain", "giveUp"]
+};
+
+interface Entry { jobId: string; job: string; input: object }
+
+export interface ServiceOptions {
+  /** The module with the jobs. */
+  jobs: URL;
+  /** A folder for requests that are not finished. They contain what users typed: protect it like the database. */
+  journal: string;
+  /** Gets no user input. Alert somebody on "crash", and on "failure" with next "report". */
+  log: (event: "crash" | "failure" | "journal", data: object) => void;
+  /** After this time the user gets "working" instead of waiting on. Default: 10 seconds. */
+  answerWithinMs?: number;
+  execArgv?: JobProcessOptions["execArgv"];
+}
+
+export class DatabaseService {
+  private readonly db: JobProcess;
+  private readonly options: ServiceOptions;
+  private readonly entries = new Map<string, Entry>();
+  private readonly running = new Map<string, Promise<Answer>>();
+  private readonly offered = new Map<string, { choices: Choice[]; theirs?: number }>();
+
+  constructor(options: ServiceOptions) {
+    this.options = options;
+    this.db = new JobProcess(options.jobs, {
+      onCrash: (end) => options.log("crash", end),
+      ...(options.execArgv === undefined ? {} : { execArgv: options.execArgv })
+    });
+    fs.mkdirSync(options.journal, { recursive: true });
+    for (const name of fs.readdirSync(options.journal).filter((n) => n.endsWith(".json"))) {
+      const entry = JSON.parse(fs.readFileSync(path.join(options.journal, name), "utf8")) as Entry; // damaged: fail loudly at the start
+      this.entries.set(entry.jobId, entry);
+    }
+  }
+
+  /** Call once at the start, before new requests: finishes what a crash, a power loss or a restart interrupted. */
+  async recover(): Promise<Answer[]> {
+    const answers: Answer[] = [];
+    for (const entry of [...this.entries.values()]) answers.push(await this.start(entry));
+    return answers;
+  }
+
+  /**
+   * Accept a request. It throws only when nothing was accepted (the journal cannot be written, a bad id). `jobId` is the id of the
+   * request: a request that is sent twice, by a double click or a retry in the network, is done once.
+   */
+  async submit(job: string, input: object, jobId: string = randomUUID()): Promise<Answer> {
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(jobId)) throw new Error("The job id is not valid."); // it becomes a file name and a branch name
+    const known = this.entries.get(jobId);
+    if (known !== undefined && (known.job !== job || JSON.stringify(known.input) !== JSON.stringify(input))) throw new Error("This id belongs to another request.");
+    const entry = known ?? { jobId, job, input };
+    if (known === undefined) this.store(entry); // first on disk, then the work
+    return this.limited(jobId, this.start(entry));
+  }
+
+  /** The user picked one of the offered choices. "edit" needs the corrected input. Check that it is the user who sent the job. */
+  async choose(jobId: string, choice: Choice, corrected?: object): Promise<Answer> {
+    const entry = this.entries.get(jobId);
+    const offer = this.offered.get(jobId);
+    if (entry === undefined || offer === undefined || !offer.choices.includes(choice)) throw new Error("This choice is not possible (any more).");
+    if (choice === "giveUp" || choice === "keepTheirs") return this.limited(jobId, this.once(jobId, () => this.drop(entry, offer.choices)));
+    let next = entry;
+    if (choice === "edit") {
+      if (corrected === undefined) throw new Error("The corrected input is missing.");
+      next = { ...entry, input: corrected };
+    }
+    if (choice === "useMine") next = { ...entry, input: { ...entry.input, seen: offer.theirs } }; // they saw the other value and decided
+    if (next !== entry) this.store(next);
+    return this.limited(jobId, this.start(next));
+  }
+
+  /** At shutdown: waits for running jobs. What is still open is in the journal. */
+  async close(): Promise<void> {
+    await Promise.all(this.running.values());
+    await this.db.close();
+  }
+
+  /** One run per job at a time: a second caller gets the result of the first. */
+  private once(jobId: string, work: () => Promise<Answer>): Promise<Answer> {
+    const current = this.running.get(jobId);
+    if (current !== undefined) return current;
+    this.offered.delete(jobId);
+    const run = work().finally(() => this.running.delete(jobId));
+    this.running.set(jobId, run);
+    return run;
+  }
+
+  private start(entry: Entry): Promise<Answer> {
+    return this.once(entry.jobId, async () => {
+      const { jobId } = entry;
+      // `retries` repeats after a crash, `attempt` while a file is busy; the job itself makes sure that it lands once
+      const result = await attempt(() => this.db.run<JobAnswer>(entry.job, entry.input, { jobId, retries: 2 }), (failure) => this.report(jobId, failure));
+      if (!result.ok) {
+        const { next, message } = result.failure;
+        return this.open(jobId, next === "check" ? "It is not certain yet that your change was saved. You can safely try again: it is never done twice." : message, CHOICES[next], []);
+      }
+      const answer = result.value;
+      if (answer.state === "refused") return this.open(jobId, "This cannot be saved. Please correct it.", ["edit", "giveUp"], answer.problems);
+      if (answer.state === "changed") return this.open(jobId, "Somebody else changed this in the meantime. Which version do you want to keep?", ["useMine", "keepTheirs"], [], answer.current);
+      try { this.forget(jobId); } catch (error) { this.journalFailed(jobId, error); } // harmless: the next start finds that it is saved
+      return { state: "saved", jobId, message: "Your change is saved." };
+    });
+  }
+
+  private async drop(entry: Entry, choices: Choice[]): Promise<Answer> {
+    const { jobId } = entry;
+    const result = await attempt(() => this.db.run<boolean>("wasSaved", undefined, { jobId, retries: 2 }), (failure) => this.report(jobId, failure));
+    if (!result.ok) return this.open(jobId, "This could not be dropped yet. Please try again in a moment.", choices, []);
+    try {
+      this.forget(jobId);
+    } catch (error) { // never say "dropped" while it is still stored: the next start would run it
+      this.journalFailed(jobId, error);
+      return this.open(jobId, "This could not be dropped yet. Please try again in a moment.", choices, []);
+    }
+    return result.value
+      ? { state: "saved", jobId, message: "Your change had already been saved, so it could not be dropped." }
+      : { state: "dropped", jobId, message: "Your change was dropped. Nothing was saved." };
+  }
+
+  private open(jobId: string, message: string, choices: Choice[], details: string[], theirs?: number): Answer {
+    this.offered.set(jobId, { choices, ...(theirs === undefined ? {} : { theirs }) });
+    return { state: "open", jobId, message, choices, details, ...(theirs === undefined ? {} : { theirs }) };
+  }
+
+  private async limited(jobId: string, run: Promise<Answer>): Promise<Answer> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<Answer>((resolve) => {
+      timer = setTimeout(() => resolve({ state: "working", jobId, message: "This takes longer than usual. Your change is kept and still being worked on." }), this.options.answerWithinMs ?? 10_000);
+    });
+    try { return await Promise.race([run, late]); } finally { clearTimeout(timer); }
+  }
+
+  private report(jobId: string, failure: Failure): void {
+    const { code } = failure.error as { code?: unknown };
+    this.options.log("failure", { jobId, next: failure.next, code }); // no message and no details: they can contain personal data
+  }
+
+  private journalFailed(jobId: string, error: unknown): void {
+    this.options.log("journal", { jobId, code: (error as { code?: unknown }).code });
+  }
+
+  /** Written completely or not at all: a new file, synced, then renamed over the old one. */
+  private store(entry: Entry): void {
+    const file = path.join(this.options.journal, `${entry.jobId}.json`);
+    const handle = fs.openSync(`${file}.tmp`, "w", 0o600);
+    try { fs.writeFileSync(handle, JSON.stringify(entry)); fs.fsyncSync(handle); } finally { fs.closeSync(handle); }
+    fs.renameSync(`${file}.tmp`, file);
+    this.entries.set(entry.jobId, entry);
+  }
+
+  private forget(jobId: string): void {
+    fs.rmSync(path.join(this.options.journal, `${jobId}.json`), { force: true });
+    this.entries.delete(jobId);
+  }
+}
+```
+
+**4. `app.ts`: start, stop, and what your user interface calls**
+
+```ts
+// app.ts: start, stop, and the two calls your user interface needs. Replace the declared functions by your own.
+import { DatabaseService, type Answer, type Choice } from "./db-service.ts";
+import type { PriceChange } from "./db-jobs.ts";
+
+declare function alertOperator(event: string, data: object): void;             // your monitoring
+declare function notifyUser(answer: Answer): void;                             // for example a message in the user's inbox
+declare function assertOwnsRequest(userId: string, requestId: string): void;   // throws when it is somebody else's request
+
+export async function startApp() {
+  // A supervisor (a container platform, systemd, pm2) has to restart this process when it ends. After an unknown error a restart
+  // is the safe way: every accepted request is in the journal, and recover() finishes it.
+  const stop = (reason: string) => (error: unknown) => { alertOperator(reason, { name: (error as Error | undefined)?.name }); process.exit(1); };
+  process.on("uncaughtException", stop("uncaughtException"));
+  process.on("unhandledRejection", stop("unhandledRejection"));
+
+  const service = new DatabaseService({ jobs: new URL("./db-jobs.ts", import.meta.url), journal: "./data/journal", log: alertOperator });
+  process.once("SIGTERM", () => { void service.close().then(() => process.exit(0), stop("close")); });
+
+  // Before the first request: finish what was interrupted, and tell the users about everything that needs them.
+  for (const answer of await service.recover()) notifyUser(answer);
+
+  const rejected = (error: unknown) => {
+    alertOperator("rejected", { name: (error as Error).name });
+    return { state: "rejected" as const, message: "Your request was not accepted. Nothing was changed by it." };
+  };
+  return {
+    /** `requestId` is made by the user interface when the form is opened, so that sending it twice does the work once. */
+    async savePrice(userId: string, requestId: string, change: PriceChange) {
+      try { assertOwnsRequest(userId, requestId); return await service.submit("changePrice", { ...change }, requestId); } catch (error) { return rejected(error); }
+    },
+    async choose(userId: string, requestId: string, choice: Choice, corrected?: PriceChange) {
+      try { assertOwnsRequest(userId, requestId); return await service.choose(requestId, choice, corrected); } catch (error) { return rejected(error); }
+    }
+  };
+}
+```
+
+**What to show the user**
+
+| Answer | Screen |
+|---|---|
+| `saved` | "Your change is saved." Only now close the form. |
+| `working` | A notice, and send the same request again after some seconds. |
+| `open` | `message`, the `details`, and one button per entry in `choices`. With `theirs`, show both values side by side. |
+| `dropped` | "Nothing was saved." |
+| `rejected` | The form stays open with what the user typed: nothing was accepted. If this answer, or no answer at all, comes back, send the request again with the same `requestId`. |
+
+**Before you go to production**
+
+- **One application process per journal folder.** Two would run the same requests. Several application processes may share the database file, each with its own journal.
+- **Run it under a supervisor** that restarts it, and alert on the `log` events `crash` (many in a row) and `failure` with `next: "report"`.
+- **Keep one job to one database file**, as here. A merge over several files can be cut off between two of them; such a job needs its own record and `resume` ([Crash recovery](#crash-recovery), `GUIDE.md` 7.4), and must not throw its sandbox away.
+- **Give every job the same shape:** first look whether it is applied, then check the input, compare with what the user saw, write the work and the id in one batch, save, merge.
+- **Side effects outside the database** (an email, a payment) are not undone or recognised by this. Do them after `saved`, with a system that accepts the same id twice.
+- **Delete old rows of `applied_jobs`** only when their requests can no longer be sent again, and run `compactDatabase` when nothing else uses the file.
+- **The files are TypeScript with `.ts` imports.** Node 24 runs them as they are; Node 22.12 needs `--experimental-strip-types`. If you compile them, set `rewriteRelativeImportExtensions` and use `./db-jobs.js` in `new URL(...)`.
+- **Test it:** kill the child process and your application in the middle of a request, and check that the user still gets an answer.
 
 ## The execution guard
 

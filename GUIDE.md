@@ -387,7 +387,7 @@ try {
 }
 ```
 
-**A `partial` merge stays unfinished until a repeated call succeeds.** The repeated call skips the files that are done. If it fails again, its error therefore has `partial: false`, although the files still differ. Remember that the first one was partial, and do not discard. The `attempt` function in the README ("Handling failures in your application", also `examples/ts/_failures.ts` in the repository) does this, and answers every other error too.
+**A `partial` merge stays unfinished until a repeated call succeeds.** The repeated call skips the files that are done. If it fails again, its error therefore has `partial: false`, although the files still differ. Remember that the first one was partial, and do not discard. The `attempt` function in the README ("Handling failures in your application", also `examples/always-on/failures.ts` in the repository) does this, and answers every other error too.
 
 **`retryable`** means the database was busy; the library already rolled back and already retried for `busyTimeoutMs`. Start the **whole call** again, never a single statement:
 
@@ -733,6 +733,8 @@ await deleteBranch(file, "feature/price-list");                     // UNMERGED_
 ---
 
 ### 7.11 Surviving a crash of the driver: `JobProcess`
+
+The complete pattern for an application that must stay up, with stored requests, safe repeats and answers for the user, is in the README ("Applications that must stay up") and in `examples/always-on` in the repository.
 
 A native crash of the driver ends the process it happens in, without an exception. **Applications must expect it.** Keep the database work in a child process with `doltlite-workspace/isolated`:
 
