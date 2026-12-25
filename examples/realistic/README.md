@@ -248,7 +248,7 @@ A production app would not repeat this on every run, but the same pattern, a sma
 - **Committer identity:** set `committer` so history says who changed what.
 - **Test with a real file:** the example's tests use temporary folders and read the real branches with raw reads, not through your own code.
 - **Personal data:** use synthetic data in tests and examples, as here; keep real personal data out of logs and commit messages.
-- **Runtime:** Node 22.12 or newer (Node only; Bun is not supported). The package is ESM.
+- **Runtime:** Node 22.12 or newer (Node only; Bun is not supported, because the driver can crash it: [BUN_CRASH.md](../../docs/BUN_CRASH.md)). The package is ESM.
 
 ## 11. Where to go next
 

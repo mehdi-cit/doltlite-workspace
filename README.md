@@ -85,6 +85,8 @@ New:
 - **Results per statement:** `executeBatch` also returns `results`, one entry per statement, with the rows of `RETURNING` and `SELECT` (GUIDE 5).
 - **Checking a sandbox name:** `isValidSandboxName` and `GENERATED_SANDBOX_NAME` (GUIDE 4).
 
+Fixed: `executeInstance` returned a slightly wrong `lastInsertRowid` for ids beyond 2^53.
+
 Changed behaviour, to check when you update an existing application:
 
 - **`@dolthub/doltlite` must be exactly `0.51.15`** (before: any version from 0.51.15 up to 1.0). See [Driver versions](#driver-versions).
@@ -102,7 +104,7 @@ The tests behind these changes, and what they do not prove: `test-drive/REPORT.m
 npm install doltlite-workspace @dolthub/doltlite@0.51.15
 ```
 
-`@dolthub/doltlite` is a peer dependency (exactly `0.51.15`, the version the library was verified with, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0` (the test suite and the smoke test pass on 22.12.0 and on 24). Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. A DoltLite database is one file: create it with `createDatabase` (see [Managing database files](#managing-database-files)) or with the driver or the `doltlite` CLI.
+`@dolthub/doltlite` is a peer dependency (exactly `0.51.15`, the version the library was verified with, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0` (the test suite and the smoke test pass on 22.12.0 and on 24). Bun is not supported, because the driver can crash it (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. A DoltLite database is one file: create it with `createDatabase` (see [Managing database files](#managing-database-files)) or with the driver or the `doltlite` CLI.
 
 > **Bun is not supported.** `@dolthub/doltlite` 0.51.15 can crash Bun at random (a segmentation fault inside `doltlite.node`). It is reproducible with the driver alone; the same tests did not crash Node. Details: [docs/BUN_CRASH.md](docs/BUN_CRASH.md).
 >
@@ -459,7 +461,7 @@ The examples are part of the test suite (`test/examples`: type check plus a run 
 
 ## Development
 
-`npm run check` runs the type check and the test suite with coverage thresholds on Node. `npm run test:bun` exists for experiments only. Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. `npm run test:adversarial` builds `dist/` and runs the attack probes in `test/adversarial/` (excluded from `npm test`; do not run it in parallel with other suites that rebuild `dist/`); the plan and findings are in `docs/TESTING-PLAN.md` and `docs/ISSUES-FOUND.md`. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).
+`npm run check` runs the type check and the test suite with coverage thresholds on Node. Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. `npm run test:adversarial` builds `dist/` and runs the attack probes in `test/adversarial/` (excluded from `npm test`; do not run it in parallel with other suites that rebuild `dist/`); the plan and findings are in `docs/TESTING-PLAN.md` and `docs/ISSUES-FOUND.md`. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).
 
 ## Maintaining
 

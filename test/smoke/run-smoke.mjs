@@ -1,6 +1,6 @@
 // Smoke test of the BUILT package (spec D22, test 17): pack it, install the tarball into a CommonJS and an ESM consumer project,
-// and run a tiny script in each that attaches a fixture database and calls status(). Runs on every runtime found on this machine:
-// the current Node, and Bun if installed. A consumer is a plain project outside this repository (no shell is used for scripts).
+// and run a tiny script in each that attaches a fixture database and calls status(). Runs on the current Node only (Bun is not
+// supported). A consumer is a plain project outside this repository (no shell is used for scripts).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,14 +25,9 @@ function npm(args, cwd) {
   return r.stdout;
 }
 
-function run(runtime, exe, args, cwd) {
-  const r = spawnSync(exe, args, { cwd, encoding: "utf8" });
+function run(args, cwd) {
+  const r = spawnSync(process.execPath, args, { cwd, encoding: "utf8" });
   return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
-}
-
-function which(exe) {
-  const r = spawnSync(exe, ["--version"], { encoding: "utf8" });
-  return r.status === 0 ? r.stdout.trim() : undefined;
 }
 
 try {
@@ -54,9 +49,9 @@ try {
   db.prepare("SELECT dolt_commit('-Am', 'seed')").get();
   db.close();
 
-  // doltlite-workspace/isolated: a job in the installed package's child process, ended once in the middle (Node only)
+  // doltlite-workspace/isolated: a job in the installed package's child process, ended once in the middle
   const isolated = `
-if (process.versions.bun === undefined) {
+{
   const { JobProcess } = await import("doltlite-workspace/isolated");
   const jobs = new JobProcess(require("node:url").pathToFileURL(require("node:path").resolve("jobs.mjs")));
   const answer = await jobs.run("work", process.argv[2], { retries: 1 });
@@ -133,10 +128,6 @@ console.log("OK esm " + JSON.stringify(status[0].sourceBranch));`
     }
   };
 
-  const runtimes = [{ name: `node ${process.version}`, exe: process.execPath, args: [] }];
-  const bunVersion = which("bun");
-  if (bunVersion !== undefined) runtimes.push({ name: `bun ${bunVersion}`, exe: "bun", args: [] });
-
   for (const [kind, script] of Object.entries(scripts)) {
     const dir = path.join(work, `consumer-${kind}`);
     fs.mkdirSync(dir);
@@ -145,13 +136,11 @@ console.log("OK esm " + JSON.stringify(status[0].sourceBranch));`
     npm(["install", "--no-audit", "--no-fund", "--loglevel=error", tarball, driverDir], dir);
     fs.writeFileSync(path.join(dir, script.file), script.body);
     fs.writeFileSync(path.join(dir, "jobs.mjs"), jobModule);
-    for (const rt of runtimes) {
-      // a fresh copy of the fixture per run: the check leaves no branch behind, but never share state between runs
-      const copy = path.join(dir, `fixture-${rt.name.split(" ")[0]}.db`);
-      fs.copyFileSync(fixtureDb, copy);
-      const r = run(rt.name, rt.exe, [...rt.args, script.file, copy], dir);
-      results.push({ kind, runtime: rt.name, ok: r.ok, out: r.out.split(/\r?\n/).slice(-3).join(" | ") });
-    }
+    // a copy of the fixture per consumer: never share state between runs
+    const copy = path.join(dir, "fixture.db");
+    fs.copyFileSync(fixtureDb, copy);
+    const r = run([script.file, copy], dir);
+    results.push({ kind, runtime: `node ${process.version}`, ok: r.ok, out: r.out.split(/\r?\n/).slice(-3).join(" | ") });
   }
 
   // the consumer must also be able to resolve the type declarations

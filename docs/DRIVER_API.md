@@ -44,5 +44,5 @@ Returns the absolute path of the bundled CLI (`doltlite.exe` on Windows). Not ye
 
 ## Engine floors (provisional)
 - Node `>=22.12.0` (PROMPT 5.3). The driver itself allows `>=18`.
-- Bun `>=1.4.5`: the only version tested; the driver declares no Bun engine.
+- Bun is not supported, because the driver can crash it ([BUN_CRASH.md](BUN_CRASH.md)).
 - Peer dependency pinned to `0.51.15`, the only version tested.

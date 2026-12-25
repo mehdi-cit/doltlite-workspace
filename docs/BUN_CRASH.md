@@ -1,5 +1,7 @@
 # Bun crashes inside `@dolthub/doltlite` (0.51.15, Windows x64)
 
+Status: Bun is not supported. The `test:bun` script and `test/run-bun.mjs` named below have been removed; this document records what was measured with them. The reproduction in `docs/repro/` still uses the driver alone.
+
 **Status: open, outside this library. Found in Phase 6. Node is not affected.**
 
 ## What happens

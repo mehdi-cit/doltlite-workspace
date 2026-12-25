@@ -1,6 +1,6 @@
 # Probe results
 
-Environment: Windows 11 x64, Node 24.22.1, Bun 1.4.5, `@dolthub/doltlite` 0.51.15. All probes pass on both runtimes (38 tests). Raw observations per probe and runtime: `docs/probe-observations/<id>.<runtime>.json`. Node and Bun observed the same behavior everywhere (only hashes, pointers and timings differ).
+Environment: Windows 11 x64, Node 24.22.1, Bun 1.4.5, `@dolthub/doltlite` 0.51.15. All probes pass on both runtimes (38 tests). Raw observations per probe: `docs/probe-observations/<id>.node.json` (those of Bun, which is not supported, are in the git history only). Node and Bun observed the same behavior everywhere (only hashes, pointers and timings differ).
 
 | Probe | Gate | Result | Matches docs |
 |---|---|---|---|

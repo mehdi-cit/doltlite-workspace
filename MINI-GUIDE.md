@@ -46,7 +46,7 @@ The library never calls a network service. It does not model your data; how rows
 
 ## 2. Install and configure
 
-**Runtime:** Node `>=22.12.0` (Node only). ESM package, no top-level await.
+**Runtime:** Node `>=22.12.0` (Node only: Bun is not supported, because the driver can crash it). ESM package, no top-level await.
 
 **Getting the package.** It is consumed as a local tarball. In the library folder run `npm run pack`: it builds `dist/` and writes `doltlite-workspace-<version>.tgz`. In your application:
 

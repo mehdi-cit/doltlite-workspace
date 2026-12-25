@@ -52,7 +52,7 @@ State on 2026-11-29: commit `48a1212` plus this handover commit, on `main`, push
 | Original build instructions and rules | `PROMPT.md` (sections 3 and 4 still apply) |
 | Mapper internals | `src/mapper/README.md` |
 | Examples | `examples/*.mjs` and `examples/ts` (basics), `examples/realistic`, `examples/sophisticated` (+ its `GUIDE-GAPS.md`); plans in `usage-example-plan.md`, `sophisticated-example-plan.md`, `sophisticated-example-prompt.md` |
-| History only | `docs/STOP_REPORT.md` (P02 gate, resolved), `docs/BUN_CRASH.md` (Bun dropped) |
+| History only | `docs/STOP_REPORT.md` (P02 gate, resolved), `docs/BUN_CRASH.md` (why Bun is not supported) |
 
 Local-only (gitignored, absent in a fresh clone): `design/doltlite-docs/` (DoltLite doc pages), `prompt.txt`, `.serena/`, `.mcp.json`.
 
@@ -98,7 +98,7 @@ npm run build
 - A conflicting merge raises `Merge has N conflict(s)` with the transaction open; the engine always uses ROLLBACK, never `--abort`. Dropped column vs edit raises "cannot merge: column … was dropped" (reported as a schema conflict). Keyless tables merge as bags.
 - One writer per file, not per branch: a peer's write lock on `main` also blocks sandbox writes on that file.
 - Windows: branch-in-use detection is absent (P09, P13).
-- Bun crashes inside `doltlite.node` at random: Node only.
+- Bun is not supported (the driver crashes it at random, `docs/BUN_CRASH.md`): Node only.
 
 ## 8. Working with the owner
 

@@ -19,7 +19,7 @@ This changes `devDependencies` and `package-lock.json`. Leave `peerDependencies`
 ## 3. Behaviour probes and tests
 
 - [ ] `npx vitest run test/probes`
-- [ ] `git diff docs/probe-observations`. Commit hashes and timings differ in every run. Understand every other difference. The `*.bun.json` files change only when the probes run under Bun.
+- [ ] `git diff docs/probe-observations`. Commit hashes and timings differ in every run. Understand every other difference.
 - [ ] `git checkout -- docs/probe-observations`
 - [ ] `npm run typecheck` and `npx vitest run`. Expected failure: the pin test of step 2, nothing else. Then `git checkout -- docs/probe-observations` again.
 
@@ -98,7 +98,7 @@ Only after steps 3 to 6 are understood. Replace the version, do not widen it to 
   - `MINI-GUIDE.md`: section 2 and the `UNSUPPORTED_DRIVER` row of the error table;
   - `HANDOVER.md`;
   - `docs/DRIVER_API.md`: check its statements against `<new>` first.
-- [ ] `git grep -n "<old>" -- . ":!package-lock.json"` to find the rest. Leave historical measurements and records as they are unless you measured again: the comment in `src/internal/busy.ts`, the limits and crash statements in `GUIDE.md` section 12, the Bun notes, `docs/`, `test-drive/` and the comment in `test/run-bun.mjs`.
+- [ ] `git grep -n "<old>" -- . ":!package-lock.json"` to find the rest. Leave historical measurements and records as they are unless you measured again: the comment in `src/internal/busy.ts`, the limits and crash statements in `GUIDE.md` section 12, the Bun notes (Bun is not supported), `docs/` and `test-drive/`.
 - [ ] The comment on `assertDatabaseFile` names the `0.51.x` series: update it if the series or the header changed.
 
 ## 8. Full verification

@@ -28,7 +28,7 @@ let driver: DriverModule | undefined;
 /** Load the peer dependency on first use (no top-level await, and no import cost for users who only import types). */
 function loadDriver(): DriverModule {
   if (driver === undefined) {
-    // LATER(L21): Bun support starts here (the native driver is the blocker). See resto-studio/LATER.md.
+    // LATER(L21): Bun is not supported (the native driver can crash it); support would start here. See resto-studio/LATER.md.
     const require = createRequire(import.meta.url);
     driver = require("@dolthub/doltlite") as DriverModule;
   }

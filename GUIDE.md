@@ -64,7 +64,7 @@ npm install doltlite-workspace @dolthub/doltlite@0.51.15
 
   npm records it as `"doltlite-workspace": "file:../path/to/doltlite-workspace/doltlite-workspace-0.1.0.tgz"`. The tarball is a copy: after a library change, run `npm run pack` again and reinstall it in the application (`npm install <same .tgz path>`). Prefer a tarball over `file:../path/to/doltlite-workspace` (a folder link): a linked folder resolves `@dolthub/doltlite` from the library's own `node_modules`, so your application could end up with two copies of the driver.
 - `@dolthub/doltlite` is a **peer dependency** (exactly `0.51.15`, the version the library was verified with). The first time a workspace connection is opened, the library runs a self-test on the installed driver. A driver it cannot guard is refused with `UNSUPPORTED_DRIVER` and a message that says what to do.
-- **Node `>=22.12.0`.** Node only: Bun is not supported (the driver can crash Bun at random). Stock `better-sqlite3` and `bun:sqlite` have no version control and do not work.
+- **Node `>=22.12.0`.** Node only: Bun is not supported, because the driver can crash it at random (`docs/BUN_CRASH.md` in the library's repository). Stock `better-sqlite3` and `bun:sqlite` have no version control and do not work.
 - The package is **ESM-only** with no top-level `await`:
   - ESM: `import { Workspace } from "doltlite-workspace"`.
   - CommonJS on Node 22.12+: `require("doltlite-workspace")` works (Node 22 prints a harmless `ExperimentalWarning`); `await import(...)` never warns.
