@@ -53,7 +53,7 @@ The library never calls an LLM or any network service. It is plain code you call
 ## 2. Install and configure
 
 ```sh
-npm install doltlite-workspace @dolthub/doltlite
+npm install doltlite-workspace @dolthub/doltlite@0.51.15
 ```
 
 - **Installing from a local tarball (the package is not on a registry).** In the library's folder, run `npm run pack`: it builds `dist/` and runs `npm pack`, which writes `doltlite-workspace-<version>.tgz` (for example `doltlite-workspace-0.1.0.tgz`) next to `package.json`. The tarball holds only what `files` lists (`dist`, `README.md`, `GUIDE.md`) plus `package.json`. In your application, install it together with the driver:
@@ -1266,7 +1266,7 @@ How schema changes merge:
 
 **Ignored tables:** tables matched by `dolt_ignore` are never saved or merged; `status()` reports their content as `ignoredChanges: true`, and `destroy` treats it as unmerged work unless you pass `discard: true`.
 
-**Driver versions:** the library accepts exactly the driver version it was verified with (`0.51.15`); a newer one needs a new release of this library. It also verifies the installed driver at run time (a dozen probe statements under `EXPLAIN`, never executed). If another driver was forced in and behaves differently where the guard depends on it, `attachInstance` fails with `UNSUPPORTED_DRIVER` and tells you which version was verified (`0.51.15`).
+**Driver versions:** the library accepts exactly the driver version it was verified with (`0.51.15`); a newer one needs a new release of this library. It also verifies the installed driver at run time (a dozen probe statements under `EXPLAIN`, never executed). If another driver was forced in and behaves differently where the guard depends on it, `attachInstance` fails with `UNSUPPORTED_DRIVER` and tells you which version was verified (`0.51.15`). Maintainers of the library: the upgrade checklist is `docs/DRIVER-UPGRADE.md` in its repository.
 
 **Platform note (Windows):** DoltLite cannot see that another connection has a branch checked out, so deleting a branch may succeed although another connection is parked on it. The library's own unmerged-work guard is unaffected.
 

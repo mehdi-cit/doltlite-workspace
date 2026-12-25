@@ -96,7 +96,7 @@ The tests behind these changes, and what they do not prove: `test-drive/REPORT.m
 ## Install
 
 ```sh
-npm install doltlite-workspace @dolthub/doltlite
+npm install doltlite-workspace @dolthub/doltlite@0.51.15
 ```
 
 `@dolthub/doltlite` is a peer dependency (exactly `0.51.15`, the version the library was verified with, see [Driver versions](#driver-versions)). Requirements: Node `>=22.12.0` (the test suite and the smoke test pass on 22.12.0 and on 24). Bun is not supported (see the note below). Stock `better-sqlite3` and `bun:sqlite` have no `dolt_*` functions and are not supported. A DoltLite database is one file: create it with `createDatabase` (see [Managing database files](#managing-database-files)) or with the driver or the `doltlite` CLI.
@@ -456,3 +456,7 @@ The examples are part of the test suite (`test/examples`: type check plus a run 
 ## Development
 
 `npm run check` runs the type check and the test suite with coverage thresholds on Node. `npm run test:bun` exists for experiments only. Tests: unit (pure logic and the merge engine against a scripted fake driver), probes (DoltLite behavior through the raw driver), integration and scenarios (real DoltLite files, several databases), and a smoke test of the packed package. `npm run test:adversarial` builds `dist/` and runs the attack probes in `test/adversarial/` (excluded from `npm test`; do not run it in parallel with other suites that rebuild `dist/`); the plan and findings are in `docs/TESTING-PLAN.md` and `docs/ISSUES-FOUND.md`. Design records: `design/` (specification and decision log), `docs/` (driver API, probe results, deviations, traceability).
+
+## Maintaining
+
+To move to another `@dolthub/doltlite` version, follow the checklist in [docs/DRIVER-UPGRADE.md](docs/DRIVER-UPGRADE.md).
