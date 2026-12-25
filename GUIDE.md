@@ -1278,9 +1278,9 @@ await ws.mergeBack();                                   // finishes: products "s
 - **Leftover sandboxes:** `listSandboxes` / `deleteSandboxes` (7.8).
 - **Deleting a database:** delete the file yourself when nothing has it open. `destroy`, `detachInstance` and `deleteSandboxes` delete only sandbox branches, never files or source branches.
 
-**Limits to plan for** (measured on one Windows laptop with driver 0.51.15; yours will differ):
+**Limits to plan for** (measured on one Windows laptop with driver 0.51.15; yours will differ; more times and sizes in `docs/LIMITS.md` in the library's repository):
 
-- **Live sandboxes:** keep fewer than about 100 per file. Every request rewrites the list of all branches and tags, so the file grows by about 120 KB per request with 100 live sandboxes and by about 1 MB with 900. `compactDatabase` takes it back: 2,000 abandoned sandboxes made a file of 2.1 GB, which compacted to 0.3 MB. Delete leftovers and compact regularly.
+- **Live sandboxes:** keep fewer than about 100 per file. Every request rewrites the list of all branches and tags, so the file grows by about 120 KB per request with 100 live sandboxes and by about 1 MB with 900. `compactDatabase` takes it back: 2,000 abandoned sandboxes made a file of 2.1 GB, which compacted to 0.3 MB. Deleting many leftovers first makes the file bigger, about twice its size (1,000 leftovers: 180 MB, then 360 MB, compacted to 0.07 MB): leave free disk space for it, and compact right after. Delete leftovers and compact regularly.
 - **Writer processes:** up to about 12 at the same time per file. With 24, some calls passed the default `busyTimeoutMs` of 5 seconds (they fail as `retryable`, nothing is lost).
 - **Columns:** a table with more than about 660 columns cannot show its conflicting rows (`previewMerge({ includeRows: true })` says "too many columns"), so only a resolution plan can settle them; from about 1,000 columns `diff` and `compareRevisions` cannot show rows either.
 - **The driver can crash, rarely:** DoltLite 0.51.15 (and 0.51.20) has a memory error that ends the whole process about once in several thousand request cycles (seen on Windows). No `try`/`catch` sees it. Every application must expect it: 7.11.

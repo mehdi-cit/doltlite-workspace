@@ -53,6 +53,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "bench": "npm run build && node scripts/bench/run-bench.mjs",
     "pack": "npm run build && npm pack",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
