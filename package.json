@@ -65,7 +65,8 @@
     "test:coverage": "vitest run --coverage",
     "test:smoke": "node test/smoke/run-smoke.mjs",
     "check": "npm run typecheck && npm run build && npm run test:coverage",
-    "typecheck:examples": "tsc -p examples/tsconfig.json"
+    "typecheck:examples": "tsc -p examples/tsconfig.json",
+    "prepare": "npm run build"
   },
   "devDependencies": {
     "@dolthub/doltlite": "0.51.15",
