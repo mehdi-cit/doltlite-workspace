@@ -42,7 +42,8 @@
   "files": [
     "dist",
     "README.md",
-    "GUIDE.md"
+    "GUIDE.md",
+    "MINI-GUIDE.md"
   ],
   "peerDependencies": {
     "@dolthub/doltlite": "0.51.15"

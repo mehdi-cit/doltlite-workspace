@@ -56,7 +56,7 @@ The library never calls an LLM or any network service. It is plain code you call
 npm install doltlite-workspace @dolthub/doltlite@0.51.15
 ```
 
-- **Installing from a local tarball (the package is not on a registry).** In the library's folder, run `npm run pack`: it builds `dist/` and runs `npm pack`, which writes `doltlite-workspace-<version>.tgz` (for example `doltlite-workspace-0.1.0.tgz`) next to `package.json`. The tarball holds only what `files` lists (`dist`, `README.md`, `GUIDE.md`) plus `package.json`. In your application, install it together with the driver:
+- **Installing from a local tarball (the package is not on a registry).** In the library's folder, run `npm run pack`: it builds `dist/` and runs `npm pack`, which writes `doltlite-workspace-<version>.tgz` (for example `doltlite-workspace-0.1.0.tgz`) next to `package.json`. The tarball holds only what `files` lists (`dist`, `README.md`, `GUIDE.md`, `MINI-GUIDE.md`) plus `package.json`. In your application, install it together with the driver:
 
   ```sh
   npm install ../path/to/doltlite-workspace/doltlite-workspace-0.1.0.tgz @dolthub/doltlite@0.51.15

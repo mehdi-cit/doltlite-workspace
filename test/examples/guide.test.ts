@@ -4,6 +4,7 @@ import { readConflicts as libraryReadConflicts } from "../../src/conflicts.js";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "../support/t.js";
+import { brokenAnchors } from "../support/guide-docs.js";
 import { makeTempDir } from "../support/tmp.js";
 import { branchHead, branches, rows } from "../support/inspect.js";
 import { openDb } from "../support/driver.js";
@@ -46,9 +47,7 @@ describe("GUIDE.md names everything", () => {
   });
 
   it("every in-page link points at a heading that exists", () => {
-    const slug = (h: string) => h.toLowerCase().replace(/[^a-z0-9 -]/g, "").trim().replace(/ /g, "-");
-    const headings = new Set([...guide.matchAll(/^#{2,4} (.+)$/gm)].map((m) => slug(m[1] as string)));
-    for (const m of guide.matchAll(/\]\(#([^)]+)\)/g)) expect(headings.has(m[1] as string), `link #${m[1]}`).toBe(true);
+    expect(brokenAnchors(guide)).toEqual([]);
   });
 });
 
