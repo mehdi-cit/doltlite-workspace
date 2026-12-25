@@ -1,7 +1,0 @@
-{
-  "initial": 1,
-  "afterPeerAutocommitWrite": 2,
-  "afterPeerDoltCommit": 3,
-  "afterPeerBranch": 4,
-  "afterPeerTag": 5
-}

@@ -1,4 +1,0 @@
-{
-  "sourceSQLWithLeadingComments": "/* c */ -- x\n SELECT 1",
-  "emptyColumnsForNonRowStatements": true
-}

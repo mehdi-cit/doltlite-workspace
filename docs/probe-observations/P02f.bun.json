@@ -1,4 +1,0 @@
-{
-  "trigger": "unsafe use of dolt_branch()",
-  "view": "unsafe use of dolt_checkout()"
-}
