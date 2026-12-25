@@ -283,7 +283,30 @@ The normal sequence:
 
 Every successful `saveWork` adds a commit to the sandbox and every `mergeBack` adds a merge commit (message `Merge <sandbox> into <source>`) to the source branch, permanently. Write meaningful `saveWork` messages: they are your audit trail (read them with `log()` before merging, or `dolt_log` later).
 
-**Refusals throw; they are not a preview result.** `previewMerge` and `mergeBack` throw `LibraryError` with `UNSAVED_WORK` (a sandbox has uncommitted changes: call `saveWork`) or `SOURCE_DIRTY` (someone left uncommitted changes on a source branch; the merge would silently include their unfinished work, so they must commit or discard it first). Both name the instances. Previews take the same write locks as the real call for their length, so do not call them in a loop.
+**Refusals throw; they are not a preview result.** `previewMerge` and `mergeBack` throw `LibraryError` with `UNSAVED_WORK` (a sandbox has uncommitted changes: call `saveWork`) or `SOURCE_DIRTY` (someone left uncommitted changes on a source branch; the merge would silently include their unfinished work, so they must commit or discard it first). Both name the instances. Previews take the same write locks as the real call for their length: see below.
+
+**How long a preview blocks others.** `previewMerge` and `previewSync` run the real merge and roll it back, because DoltLite has no read-only way to compute conflicts. Until the preview ends, nobody else can write to those files (reading is not affected). Measured on one Windows PC, one file with small rows:
+
+| Rows changed in the sandbox | 100 | 10,000 |
+|---|---|---|
+| the source changed 10 other rows | 1 to 2 ms | 1 to 2 ms |
+| the source changed the same rows, other columns | 2 ms | 24 to 30 ms |
+| every row conflicts | 2 to 5 ms | 47 to 51 ms |
+
+With several files, all of them stay locked until the last one is done. So call a preview when a person or a rule needs the answer, not on a timer.
+
+**When a preview has to wait itself.** If someone else holds a file, the preview waits up to `busyTimeoutMs` (default 5000). After that it throws a `WorkspaceOperationError` whose `outcomes[].error.retryable` is `true` for the busy file. Nothing has changed, and you can catch it and decide: try again (`retrying`, at the end of this section), or tell the user:
+
+```ts
+try {
+  const preview = await ws.previewMerge();
+  // ...show it...
+} catch (error) {
+  const busy = error instanceof WorkspaceOperationError && error.outcomes.some((o) => o.error?.retryable);
+  if (!busy) throw error;
+  // someone else is writing right now: "Try again in a moment"
+}
+```
 
 **What counts as a conflict.** DoltLite merges **cell by cell** (one column of one row), comparing both sides with their common ancestor:
 
@@ -426,7 +449,7 @@ if (approved && preview.clean) { await ws.mergeBack(); await ws.destroy(); }
 else await ws.destroy({ discard: true });                          // reject: the real data never changed
 ```
 
-`diff`, `status`, `log` and `describe` are read-only; build review screens, audit trails and dry-run modes on them. The source can still move between the preview and `mergeBack`; `mergeBack` re-checks everything and refuses if needed.
+A preview locks the files for a moment, and can itself fail because someone else is writing (`retryable`, section 6): catch that and offer to try again. `diff`, `status`, `log` and `describe` are read-only; build review screens, audit trails and dry-run modes on them. The source can still move between the preview and `mergeBack`; `mergeBack` re-checks everything and refuses if needed.
 
 ### 7.3 A long-lived or multi-step session
 

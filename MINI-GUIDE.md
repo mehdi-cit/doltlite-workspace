@@ -745,7 +745,7 @@ Library refusals are `LibraryError` with a `code`. Multi-instance calls (`mergeB
 - **Constraint violations and schema conflicts are fixed by editing**, not by decisions; they also block sync.
 - **Rules between databases go in `validate`** and need every database they read attached.
 - **Subsets: pass hidden ids as `known`** so new ids never collide.
-- **`previewMerge` takes write locks**: once per refusal, never polled.
+- **`previewMerge` takes write locks** for a moment: once per refusal, never polled. If someone else holds a file for longer than `busyTimeoutMs`, it throws with `outcomes[].error.retryable === true`: catch it and repeat the call.
 - **Close every standalone `DoltLiteInstance`** in `finally`.
 - **Never delete a sandbox with work automatically**: housekeeping without `force`, leftovers shown to the user.
 - **Treat uploaded files and LLM answers as untrusted input**: validate strictly before anything touches a database.
