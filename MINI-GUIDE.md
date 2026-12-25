@@ -727,6 +727,8 @@ Library refusals are `LibraryError` with a `code`. Multi-instance calls (`mergeB
 | `INVALID_ARGUMENT` | A bad argument (bad parameter value or count, several statements in `queryInstance`, unknown table in a plan, a workspace call from inside `validate`, ...). |
 | `UNSUPPORTED_DRIVER` | Install `@dolthub/doltlite@0.51.15`. |
 
+After a `partial` merge, a repeated call that fails again has `partial: false` (the finished files are skipped), although the work is still unfinished: remember the first one, and do not discard. `README.md`, "Handling failures in your application", has code that handles every error.
+
 `retryable === true` means the database was busy; the library already retried for `busyTimeoutMs` (default 5000). Retry the **whole** call, never a single statement. A conflict or a `validate` refusal is not retryable as is: fix or decide first.
 
 ---

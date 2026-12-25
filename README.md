@@ -67,6 +67,7 @@ The library is plain code you call: no server, no ORM, no network service, no LL
 
 Read these before you adopt the library.
 
+- **Your application has to handle the errors.** The library reports every failure, but only your application can tell the user and offer to try again. [Handling failures in your application](#handling-failures-in-your-application) has tested code to copy.
 - **The driver can end your process, rarely, without an exception.** No `try`/`catch` sees it. Any application that must stay up has to run the database work in a child process and be ready to repeat it: [When the driver crashes](#when-the-driver-crashes) shows how, with `doltlite-workspace/isolated`.
 - **A power loss is not a process kill.** A killed process loses nothing that was acknowledged. After a power loss, macOS can lose the most recent commits, and several files are not atomic together. What is guaranteed, and what was not tested: [GUIDE, Durability](GUIDE.md#durability).
 - **A resolution plan replaces whole rows.** A `resolutions` choice decides a conflicting row as a whole. Suppose you changed a product's `price`, a colleague changed its `name` and its `price`, and you take `"sandbox"`. Your price wins, and **the colleague's new name is reverted without warning**, because DoltLite resolves a conflict row by row, not cell by cell. Changes to *different* columns that do not conflict merge cleanly without any plan. To keep both people's edits on a conflicting row, do not take `"sandbox"`. Instead, take `"source"` in `syncFromSource`, re-read the rows, apply your own change again in your objects, save and merge (GUIDE 7.9).
@@ -74,7 +75,32 @@ Read these before you adopt the library.
 
 ## What's new
 
-**December 2026**
+### 25 December 2026
+
+New:
+
+- **[Handling failures in your application](#handling-failures-in-your-application):** which errors to expect, tested code to catch them, and the results that report a problem without throwing.
+- **Results per statement:** `executeBatch` also returns `results`, one entry per statement, with the rows of `RETURNING` and `SELECT` (GUIDE 5).
+- **Checking a sandbox name:** `isValidSandboxName` and `GENERATED_SANDBOX_NAME` (GUIDE 4).
+- **`MINI-GUIDE.md` is part of the package.**
+
+Fixed:
+
+- `executeInstance` returned a slightly wrong `lastInsertRowid` for ids beyond 2^53.
+- The install command names the exact driver version. Without it, npm chose a newer one, which does not match the library's peer dependency.
+
+Now documented:
+
+- **What survives a crash and a power loss**, also on macOS ([GUIDE, Durability](GUIDE.md#durability)).
+- **How long a preview blocks other writers**, and how to catch a busy one (GUIDE 6).
+- **Measured times, sizes and limits:** [docs/LIMITS.md](docs/LIMITS.md); measure your own machine with `npm run bench` in the repository. Delete leftover sandboxes early: 1,000 of them made a tiny file grow to 180 MB.
+- **How to move to a newer driver:** [docs/DRIVER-UPGRADE.md](docs/DRIVER-UPGRADE.md).
+
+Removed: the last Bun scripts and tests. Bun was already unsupported.
+
+Nothing in this list needs a change in an existing application.
+
+### Earlier in December 2026
 
 New:
 
@@ -82,10 +108,6 @@ New:
 - **Database files and ordinary branches:** `listDatabases`, `listBranches`, `createBranch`, `renameBranch`, `deleteBranch` (see [API at a glance](#api-at-a-glance), GUIDE 7.10).
 - **Comparing two branches or commits:** `compareRevisions` (GUIDE 7.10).
 - **A time limit for your own rules:** `mergeBack({ validate, validateTimeoutMs })`.
-- **Results per statement:** `executeBatch` also returns `results`, one entry per statement, with the rows of `RETURNING` and `SELECT` (GUIDE 5).
-- **Checking a sandbox name:** `isValidSandboxName` and `GENERATED_SANDBOX_NAME` (GUIDE 4).
-
-Fixed: `executeInstance` returned a slightly wrong `lastInsertRowid` for ids beyond 2^53.
 
 Changed behaviour, to check when you update an existing application:
 
@@ -337,7 +359,7 @@ Without `JobProcess`, the same rules hold with any supervisor (a container platf
 
 ## Errors
 
-Single-instance calls rethrow the **native DoltLite error unchanged** with two properties added: `instanceId` and `retryable`. Multi-instance calls throw one `WorkspaceOperationError` (`operation`, `outcomes`, `reports` for merges, `partial`, and `problems`). `partial` is true when some instances finished and others failed: keep the sandboxes and call the same operation again. `problems` holds the strings returned by a `mergeBack({ validate })` hook (empty otherwise). Messages from DoltLite are never rewritten.
+Single-instance calls rethrow the **native DoltLite error unchanged** with two properties added: `instanceId` and `retryable`. Multi-instance calls throw one `WorkspaceOperationError` (`operation`, `outcomes`, `reports` for merges, `partial`, and `problems`). `partial` is true when some instances finished and others failed: keep the sandboxes and call the same operation again. How to catch all of this in one place: [Handling failures in your application](#handling-failures-in-your-application). `problems` holds the strings returned by a `mergeBack({ validate })` hook (empty otherwise). Messages from DoltLite are never rewritten.
 
 **What `retryable` means.** The database was busy (`SQLITE_BUSY`, `SQLITE_BUSY_SNAPSHOT`, or the "branch HEAD changed" message). The library has already rolled the transaction back, and it has already retried at safe points for `busyTimeoutMs` (default 5000 ms, with a short native wait so the event loop is never blocked for long). So a retryable error means: **start the whole call again**, never a single statement.
 
@@ -352,6 +374,7 @@ Library errors have a `code`:
 | `UNMERGED_WORK` | `detachInstance` / `destroy` would delete work that is not merged (commits, uncommitted changes, or content in ignored tables). |
 | `TRANSACTION_CONTROL_NOT_ALLOWED` / `NOT_ALLOWED_IN_WORKSPACE` | The guard refused transaction control / any other refused function, table or action (named in the message). |
 | `FILE_NOT_FOUND`, `NOT_A_DOLTLITE_DATABASE`, `UNSUPPORTED_DATABASE` | Bad file (see Branches and naming). A missing file is never created by `attachInstance`; use `createDatabase`. |
+| `FILE_IN_USE` | `compactDatabase` needs the file to itself, and this process has it open. Close or destroy the workspaces on it, then call it again. |
 | `FILE_EXISTS` | `createDatabase` refuses to overwrite a file that already exists. |
 | `UNSUPPORTED_DRIVER` | The installed driver cannot support the guard. |
 | `FOLDER_NOT_FOUND` / `FILE_UNREADABLE` | `listDatabases`: the folder does not exist / the folder (or, in `problems`, one file) cannot be read. |
@@ -363,6 +386,146 @@ Library errors have a `code`:
 | `SANDBOX_NOT_ALLOWED` | A branch call was given a sandbox. End sandboxes with `destroy`, `detachInstance` or `deleteSandboxes`. |
 | `PROCESS_CRASHED` | From `doltlite-workspace/isolated`: the child process ended during the job. Whether its work was merged is not known ([When the driver crashes](#when-the-driver-crashes)). |
 | `INVALID_ARGUMENT` | A wrong argument (empty message, several statements for `queryInstance`, a bad resolution, a duplicate id, a `file:` URI, …). |
+
+## Handling failures in your application
+
+The library never hides a failure: a call that could not do its work throws, and each file is changed completely or not at all. Over several files, a merge can stop between two of them: the error then says `partial`, or the process ended in that moment. **What your application owes its users is to catch every one of these errors, tell them, and keep their work until it is merged.** Three rules make sure that nothing goes unnoticed:
+
+1. **`await` every call, and handle its error.** A call without `await` fails where nobody looks (turn on the lint rule `no-floating-promises`).
+2. **After a failure, keep the sandbox.** The user's edits are in it, so they can correct them or try again. `destroy({ discard: true })` belongs only where the user says "throw it away", never in a `finally` around work a person did.
+3. **At every start, look for interrupted work** (below). After a crash or a power loss nobody is there to catch an error.
+
+The following file does the catching. Copy it from [`examples/ts/_failures.ts`](examples/ts/_failures.ts); the test suite runs it against real failures.
+
+```ts
+// failures.ts: copy this file into your application. It turns every failure into something the application can act on.
+import { LibraryError, WorkspaceOperationError, refusalOf } from "doltlite-workspace";
+
+export interface Failure {
+  /**
+   * What has to happen now:
+   * - "repeat":  nothing was changed; the same call can work in a moment
+   * - "finish":  some files are done and others are not: make the same call again, and never discard the sandbox
+   * - "check":   the database process ended; whether the work was merged is not known
+   * - "decide":  a person has to choose (conflicting edits, or work that would be deleted)
+   * - "correct": the data breaks a rule: change it, then save and merge again
+   * - "report":  a mistake in the application or a damaged installation: a developer has to look at it
+   */
+  next: "repeat" | "finish" | "check" | "decide" | "correct" | "report";
+  /** For the user. */
+  message: string;
+  /** For your log, or to point at a table or a field. Not meant for the user as it is. */
+  details: string[];
+  error: unknown;
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; failure: Failure };
+
+/** Somebody else holds the file. The library has already waited for `busyTimeoutMs`. */
+function isBusy(error: unknown): boolean {
+  if (error instanceof WorkspaceOperationError) return error.outcomes.some((o) => o.error?.retryable === true);
+  return (error as { retryable?: unknown } | null | undefined)?.retryable === true;
+}
+
+export function explain(error: unknown): Failure {
+  const failure = (next: Failure["next"], message: string, details: string[] = [String(error)]): Failure => ({ next, message, details, error });
+
+  if (error instanceof WorkspaceOperationError) {
+    const failed = error.outcomes.filter((o) => o.status === "failed").map((o) => `${o.instanceId}: ${o.error?.message ?? o.detail ?? "failed"}`);
+    const tables = error.reports.flatMap((r) => [...r.dataConflicts, ...r.constraintViolations, ...r.schemaConflicts].map((t) => `${r.instanceId}: ${t.table}`));
+    if (error.partial) return failure("finish", "Only a part was saved. Please try again to finish it.", failed);
+    if (isBusy(error)) return failure("repeat", "The data is in use right now. Please try again in a moment.", failed);
+    switch (refusalOf(error)) {
+      case "conflicts": return failure("decide", "Somebody else changed the same data. Please choose which changes to keep.", tables);
+      case "rules": return failure("correct", "The data breaks a rule. Please correct it.", error.problems);
+      case "constraints": return failure("correct", "The data does not fit together with somebody else's changes. Please correct it.", tables);
+      case "schema": return failure("report", "The structure of the data was changed on both sides.", tables);
+      case "timeout": return failure("report", "Checking the data took too long. Nothing was changed.");
+      default: return failure("report", "The change could not be saved.", failed.length > 0 ? failed : [error.message]);
+    }
+  }
+  if (error instanceof LibraryError) {
+    if (error.code === "PROCESS_CRASHED") return failure("check", "It is not certain that your change was saved. Please check before you repeat it.");
+    if (error.code === "SOURCE_DIRTY") return failure("repeat", "Somebody else has unfinished changes in the data. Please try again when they are done.");
+    if (error.code === "UNMERGED_WORK") return failure("decide", "This would delete work that is not merged yet.");
+    return failure("report", "The change could not be saved.", [`${error.code}: ${error.message}`]);
+  }
+  if (isBusy(error)) return failure("repeat", "The data is in use right now. Please try again in a moment.");
+  const errcode = (error as { errcode?: unknown } | null | undefined)?.errcode;
+  if (typeof errcode === "number" && (errcode & 0xff) === 19) return failure("correct", "The data breaks a rule. Please correct it."); // SQLITE_CONSTRAINT
+  return failure("report", "The change could not be saved."); // unknown: never swallow it
+}
+
+/**
+ * Make ONE workspace call. A busy file and a half-finished call are repeated; every other failure, and the last of these, goes to
+ * `onFailure`. TypeScript does not let you read the value before you have looked at `ok`.
+ */
+export async function attempt<T>(call: () => Promise<T>, onFailure: (failure: Failure) => void, attempts = 3): Promise<Result<T>> {
+  let unfinished = false;
+  for (let i = 1; ; i++) {
+    try {
+      return { ok: true, value: await call() };
+    } catch (error) {
+      let failure = explain(error);
+      // the repeated call skips the files that are done, so its own error no longer says that the work is half finished
+      unfinished ||= failure.next === "finish";
+      if ((unfinished || isBusy(error)) && i < attempts) continue;
+      if (unfinished) failure = { ...failure, next: "finish", message: "Only a part was saved. Please try again to finish it." };
+      onFailure(failure);
+      return { ok: false, failure };
+    }
+  }
+}
+```
+
+Use it for every call that can fail:
+
+```ts
+const merged = await attempt(() => ws.mergeBack({ validate }), (failure) => {
+  log.error({ next: failure.next, details: failure.details });   // for you; it can contain table names and values
+  showToUser(failure.message);                                   // for the user
+});
+if (!merged.ok) return;       // the sandbox still holds the work: the user can correct, decide or try again
+await ws.destroy();           // only now
+```
+
+What to offer the user for each `next`:
+
+| `next` | Typical cause | What your application does |
+|---|---|---|
+| `repeat` | another process holds the file, or somebody left uncommitted changes on the source branch | A "Try again" button that makes the same call. Nothing was changed. If one file stays busy although nobody uses it, see [GUIDE, Durability](GUIDE.md#durability). |
+| `finish` | some files were merged and others were not | Make the same call again, also after a restart (with `resume: true`). **Never discard.** A repeated call that fails again no longer has `partial: true`, because the finished files are skipped: remember it, as `attempt` does. |
+| `check` | the driver crashed, or the process was killed | Look whether the work arrived (the `applied_jobs` row in [When the driver crashes](#when-the-driver-crashes)), then tell the user or repeat. |
+| `decide` | conflicting edits; or `destroy` would delete unmerged work | Show both versions (`readConflicts`) and apply the choice (`resolveConflicts`, GUIDE 7.9); or ask before discarding. |
+| `correct` | your `validate` rules, or a UNIQUE, NOT NULL, CHECK or foreign key constraint | Show `details` next to the fields. The user edits; then `saveWork` and `mergeBack` again. |
+| `report` | a mistake in the code, a missing or damaged file, the wrong driver version, or anything unknown | Log it and alert a developer. Tell the user that the change was not saved. |
+
+**The driver crash is the one failure this cannot catch**, because the process is gone. If your application has to stay up, run the database work through `JobProcess` ([When the driver crashes](#when-the-driver-crashes)). `attempt(() => db.run(...), onFailure)` works the same way: the crash arrives as `check`, and the job's own errors keep their class.
+
+**Find interrupted work at every start**, before any workspace is open (pass `{ sourceBranch }` if yours is not `main`; a damaged or missing file throws, so handle that per file):
+
+```ts
+import { listSandboxes } from "doltlite-workspace";
+
+for (const file of databaseFiles) {
+  for (const sandbox of await listSandboxes(file)) {
+    if (sandbox.unmergedCommits > 0 || sandbox.dirty) offerToContinue(file, sandbox.name);   // resume it, or ask before deleting it
+  }
+}
+```
+
+**Results to look at, because these do not throw:**
+
+| Call | Look at | Otherwise you miss |
+|---|---|---|
+| `executeInstance`, `executeBatch` | `changes` (per statement in `results`) | An `UPDATE` or `DELETE` that matched no row, for example because the row was deleted. |
+| `previewMerge`, `previewSync` | `clean` | Conflicts and constraint violations: a preview reports them, it does not throw. |
+| `deleteSandboxes` | `status` of each entry | A sandbox that was `skipped` because it holds unmerged work, or `failed`. |
+| `listDatabases` | `problems` | A damaged or unreadable file: it is missing from `databases`. |
+| `findSandbox` | `error` of each entry | A file that could not be read. |
+| `status` | `sourceMissing` | A source branch that somebody deleted. |
+| `diff`, `compareRevisions` | `rowsUnavailable`, and the counts against the rows you got | Changes that are counted but not listed. |
+| `mergeBack({ force })` and `resolutions` | your choice, before the call | The losing side of a whole row is dropped without a message ([Caveats](#caveats)). `resolveConflicts` works per column. |
 
 ## The execution guard
 

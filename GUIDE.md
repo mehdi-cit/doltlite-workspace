@@ -387,6 +387,8 @@ try {
 }
 ```
 
+**A `partial` merge stays unfinished until a repeated call succeeds.** The repeated call skips the files that are done. If it fails again, its error therefore has `partial: false`, although the files still differ. Remember that the first one was partial, and do not discard. The `attempt` function in the README ("Handling failures in your application", also `examples/ts/_failures.ts` in the repository) does this, and answers every other error too.
+
 **`retryable`** means the database was busy; the library already rolled back and already retried for `busyTimeoutMs`. Start the **whole call** again, never a single statement:
 
 ```ts
