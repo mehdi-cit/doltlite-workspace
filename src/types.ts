@@ -89,6 +89,20 @@ export interface ExecuteResult {
   lastInsertRowid: number | string;
   rows?: unknown[];
 }
+/** What one statement of `executeBatch` did. */
+export interface BatchStatementResult {
+  /** Rows this statement inserted, updated or deleted, those changed by its triggers and foreign-key actions included. */
+  changes: number;
+  /** The connection's last inserted rowid after this statement: a statement that inserts nothing keeps the one from before. */
+  lastInsertRowid: number | string;
+  /** Present exactly when the statement returns columns (`RETURNING`, `SELECT`); empty when no row matched. Values as in `ExecuteResult.rows`. */
+  rows?: unknown[];
+}
+/** The result of `executeBatch`: `changes` is the sum over `results`, `lastInsertRowid` that of the last one. */
+export interface BatchResult extends ExecuteResult {
+  /** One entry per statement, in order. */
+  results: BatchStatementResult[];
+}
 /** One statement of `executeBatch`: exactly one SQL statement and its positional parameters. */
 export interface BatchStatement { sql: string; params?: unknown[] }
 
@@ -163,7 +177,7 @@ export interface AgentWorkspace {
   readonly sandboxBranch: string;
   queryInstance(id: string, sql: string, params?: unknown[]): Promise<unknown[]>;
   executeInstance(id: string, sql: string, params?: unknown[]): Promise<ExecuteResult>;
-  executeBatch(id: string, statements: readonly BatchStatement[]): Promise<ExecuteResult>;
+  executeBatch(id: string, statements: readonly BatchStatement[]): Promise<BatchResult>;
   describe(): Promise<AgentWorkspaceDescription>;
   listInstances(): Promise<AgentInstanceInfo[]>;
   status(): Promise<AgentInstanceStatus[]>;

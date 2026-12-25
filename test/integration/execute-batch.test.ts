@@ -7,6 +7,7 @@ import { Workspace } from "../../src/workspace.js";
 import { DoltLiteInstance } from "../../src/instance.js";
 import { doltliteAdapter } from "../../src/adapter/doltlite-adapter.js";
 import { LibraryError } from "../../src/errors.js";
+import { toJsonValue } from "../../src/internal/json.js";
 
 async function attached(): Promise<{ ws: Workspace; file: string }> {
   const { file } = fixture({ noBranch: true });
@@ -75,7 +76,7 @@ describe("executeBatch", () => {
 
   it("does nothing for an empty list", async () => {
     const { ws } = await attached();
-    expect(await ws.executeBatch("p", [])).toEqual({ changes: 0, lastInsertRowid: 0 });
+    expect(await ws.executeBatch("p", [])).toEqual({ changes: 0, lastInsertRowid: 0, results: [] });
   });
 
   it("is on the agent view and on a standalone instance", async () => {
@@ -90,5 +91,83 @@ describe("executeBatch", () => {
     } finally {
       await standalone.close();
     }
+  });
+});
+
+describe("executeBatch results", () => {
+  it("returns one entry per statement, in order, with the rows of RETURNING", async () => {
+    const { ws } = await attached();
+    const r = await ws.executeBatch("p", [
+      { sql: "INSERT INTO t(v) VALUES (?) RETURNING id", params: ["three"] },
+      { sql: "UPDATE t SET v = ? WHERE id < ?", params: ["old", 3] },
+      { sql: "INSERT INTO t VALUES (?, ?)", params: [10, "ten"] },
+      { sql: "SELECT id, v FROM t WHERE id >= ? ORDER BY id", params: [3] },
+      { sql: "DELETE FROM t WHERE id = ? RETURNING id, v", params: [99] }
+    ]);
+    expect(r).toEqual({
+      changes: 4,
+      lastInsertRowid: 10,
+      results: [
+        { changes: 1, lastInsertRowid: 3, rows: [{ id: 3 }] },
+        { changes: 2, lastInsertRowid: 3 }, // inserts nothing: still the id of the insert before it
+        { changes: 1, lastInsertRowid: 10 },
+        { changes: 0, lastInsertRowid: 10, rows: [{ id: 3, v: "three" }, { id: 10, v: "ten" }] },
+        { changes: 0, lastInsertRowid: 10, rows: [] }
+      ]
+    });
+    expect("rows" in r.results[1]!).toBe(false);
+  });
+
+  it("counts the rows changed by triggers and foreign-key cascades, and the entries add up to the total", async () => {
+    const { file } = fixture({ noBranch: true });
+    const db = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
+    onCleanup(() => db.close());
+    await db.execute("PRAGMA foreign_keys = ON");
+    await db.execute("CREATE TABLE log(id INTEGER PRIMARY KEY, note TEXT); CREATE TABLE child(id INTEGER PRIMARY KEY, t INTEGER REFERENCES t(id) ON DELETE CASCADE); CREATE TRIGGER noted AFTER INSERT ON t BEGIN INSERT INTO log(note) VALUES (new.v); END;");
+    const r = await db.executeBatch([
+      { sql: "INSERT INTO t VALUES (3, 'x')" },                 // the row and the trigger's row
+      { sql: "INSERT INTO t VALUES (4, 'y') RETURNING id" },    // the same, through the other path
+      { sql: "INSERT INTO child VALUES (1, 3), (2, 3)" },
+      { sql: "DELETE FROM t WHERE id = 3" }                     // the row and the two cascaded ones
+    ]);
+    expect(r.results.map((x) => x.changes)).toEqual([2, 2, 2, 3]);
+    expect(r.changes).toBe(9);
+  });
+
+  it("gives rows and ids that are exact and JSON-safe like executeInstance's: integers beyond 2^53 and BLOBs", async () => {
+    const { ws } = await attached();
+    await ws.executeInstance("p", "CREATE TABLE b(id INTEGER PRIMARY KEY, n INTEGER, data BLOB)");
+    const insert = "INSERT INTO b VALUES (?, ?, ?) RETURNING id, n, data";
+    const params = (id: bigint) => [id, 9007199254740993n, new Uint8Array([0, 1, 255])];
+    const single = await ws.executeInstance("p", insert, params(9007199254740995n));
+    const [batched] = (await ws.executeBatch("p", [{ sql: insert, params: params(9007199254740997n) }])).results;
+    expect(toJsonValue(batched!.rows)).toEqual([{ id: "9007199254740997", n: "9007199254740993", data: { $base64: "AAH/" } }]);
+    expect(toJsonValue(single.rows)).toEqual([{ id: "9007199254740995", n: "9007199254740993", data: { $base64: "AAH/" } }]);
+    expect(batched!.lastInsertRowid).toBe("9007199254740997");
+    expect(() => JSON.stringify(toJsonValue(batched))).not.toThrow();
+  });
+
+  it("a failing statement after a RETURNING one gives no results and leaves nothing behind", async () => {
+    const { ws } = await attached();
+    let result: unknown = "no result";
+    const code = await codeOf(ws.executeBatch("p", [
+      { sql: "INSERT INTO t VALUES (3, 'gone') RETURNING id" },
+      { sql: "INSERT INTO t VALUES (1, 'duplicate')" }
+    ]).then((r) => { result = r; }));
+    expect(code.startsWith("native:")).toBe(true);
+    expect(result).toBe("no result");
+    expect(await values(ws)).toEqual(BASE);
+    expect((await ws.status())[0]?.uncommitted).toEqual([]);
+  });
+
+  it("returns the rows through the agent view and on a standalone instance", async () => {
+    const { ws, file } = await attached();
+    const agent = await ws.agentView().executeBatch("p", [{ sql: "INSERT INTO t(v) VALUES ('agent') RETURNING id" }]);
+    expect(agent.results[0]?.rows).toEqual([{ id: 3 }]);
+
+    const standalone = new DoltLiteInstance(file, doltliteAdapter, { branch: "main" });
+    onCleanup(() => standalone.close());
+    const direct = await standalone.executeBatch([{ sql: "UPDATE t SET v = 'direct' WHERE id = 2 RETURNING v" }]);
+    expect(direct.results[0]?.rows).toEqual([{ v: "direct" }]);
   });
 });

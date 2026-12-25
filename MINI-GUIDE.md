@@ -134,7 +134,7 @@ const rows = (await ws.queryInstance("products", "SELECT id, name, price_cents F
 await ws.executeInstance("products", "UPDATE products SET price_cents = ? WHERE id = ?", [1100, 1]);
 ```
 
-**Writing several statements atomically.** `executeBatch(id, [{ sql, params? }, ...])` runs several statements, **each with its own parameters**, in **one transaction**: if any fails (a constraint, a guard refusal), all are rolled back. Each entry holds exactly one statement; an empty list does nothing. Use it for every logical change that needs more than one statement (an order and its lines), so that an error or a crash never leaves half of it:
+**Writing several statements atomically.** `executeBatch(id, [{ sql, params? }, ...])` runs several statements, **each with its own parameters**, in **one transaction**: if any fails (a constraint, a guard refusal), all are rolled back. Each entry holds exactly one statement; an empty list does nothing. It returns `{ changes, lastInsertRowid, results }`: one `{ changes, lastInsertRowid, rows? }` per statement, in order, with `rows` for a statement that returns rows (`RETURNING`, `SELECT`). Per statement, `changes` includes the rows changed by triggers and cascades, and `lastInsertRowid` of a statement that inserts nothing is the one from before. Use it for every logical change that needs more than one statement (an order and its lines), so that an error or a crash never leaves half of it:
 
 ```ts
 await ws.executeBatch("orders", [

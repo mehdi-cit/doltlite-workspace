@@ -82,6 +82,7 @@ New:
 - **Database files and ordinary branches:** `listDatabases`, `listBranches`, `createBranch`, `renameBranch`, `deleteBranch` (see [API at a glance](#api-at-a-glance), GUIDE 7.10).
 - **Comparing two branches or commits:** `compareRevisions` (GUIDE 7.10).
 - **A time limit for your own rules:** `mergeBack({ validate, validateTimeoutMs })`.
+- **Results per statement:** `executeBatch` also returns `results`, one entry per statement, with the rows of `RETURNING` and `SELECT` (GUIDE 5).
 - **Checking a sandbox name:** `isValidSandboxName` and `GENERATED_SANDBOX_NAME` (GUIDE 4).
 
 Changed behaviour, to check when you update an existing application:
@@ -147,7 +148,7 @@ Everything the library builds itself (outcomes, reports, status, diffs, logs) is
 | `createDatabase(path, { schema?, commitMessage?, committer? })` | Create a new DoltLite database file with your schema committed. Never overwrites. A plain function, not a Workspace method. |
 | `attachInstance(id, path, options?)` | Attach a file: resolve the source branch, create (or `resume`) the sandbox. Each file once per workspace (`INVALID_ARGUMENT` otherwise); an empty file is `NOT_A_DOLTLITE_DATABASE`. |
 | `detachInstance(id, { discard? })`, `destroy({ discard? })` | Delete sandbox branches and close connections. Refuse with `UNMERGED_WORK` unless `discard: true`. |
-| `executeBatch(id, [{ sql, params? }, …])` | Several parameterized statements as one atomic unit (one transaction); any failure rolls back all of them. |
+| `executeBatch(id, [{ sql, params? }, …])` | Several parameterized statements as one atomic unit (one transaction); any failure rolls back all of them. Returns `{ changes, lastInsertRowid, results }`, with the rows of `RETURNING` per statement. |
 | `close()`, `detachInstance(id, { keep: true })` | Close connections and **keep** the sandbox branches and their uncommitted changes (a planned stop; resume later with the same `sandboxBranchName` and `resume: true`). Nothing is checked or deleted. A later `destroy()` on the same workspace still handles the closed sandboxes. |
 | `getInstance(id)` | The `DoltLiteInstance` of one attached file. |
 | `queryInstance(id, sql, params?)` | Read-only, exactly one statement. |

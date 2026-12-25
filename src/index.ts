@@ -42,6 +42,8 @@ export type {
   InstanceOutcome,
   ExecuteResult,
   BatchStatement,
+  BatchStatementResult,
+  BatchResult,
   WorkspaceDescription,
   InstanceInfo,
   StatusRow,

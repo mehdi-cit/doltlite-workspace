@@ -50,7 +50,8 @@ or a preview reports conflicts, tell the developer which tables and rows conflic
   take no params. The result has changes, lastInsertRowid and, for a single statement that
   returns rows, rows.
 - executeBatch(id, [{ sql, params }, ...]) runs several statements, each with its own params,
-  together or not at all (one transaction). Each entry holds exactly one statement.
+  together or not at all (one transaction). Each entry holds exactly one statement. The
+  result's results array has, per statement, changes, lastInsertRowid and any returned rows.
 - getInstance(id).query(sql, params) and getInstance(id).execute(sql, params) do the same as
   the two calls above, under the same rules.
 - Do not write BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE. There are no transactions that

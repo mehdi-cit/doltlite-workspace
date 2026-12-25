@@ -165,7 +165,7 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 | `close()` / `detachInstance(id, { keep: true })` | Close the connection(s) and **keep** the sandbox branch(es) with their saved commits and uncommitted changes. Nothing is checked or deleted, so it is safe at any time (also after a `partial` merge). Waits for in-flight attaches and calls. Resume later with the same `sandboxBranchName` and `attachInstance(…, { resume: true })` (7.4). `keep` with `discard` is `INVALID_ARGUMENT`; a failed `close` throws `WorkspaceOperationError` (operation `"close"`) and can be repeated. The workspace **remembers** what it closed: a later `destroy()` on it still checks those sandboxes (`UNMERGED_WORK` while they hold work) and `destroy({ discard: true })` deletes them; re-attaching the file (`resume: true`) takes it back as a live instance. | `Promise<void>` |
 | `queryInstance(id, sql, params?)` | One read-only statement. | `Promise<unknown[]>` |
 | `executeInstance(id, sql, params?)` | A write. One call is one atomic unit. | `Promise<{ changes, lastInsertRowid, rows? }>` |
-| `executeBatch(id, [{ sql, params? }, …])` | Several statements, **each with its own parameters**, as one atomic unit (one transaction): any failure, guard refusal included, rolls back all of them. Each entry holds exactly one statement. An empty list does nothing. Also on `agentView()` and on a standalone `DoltLiteInstance` (`instance.executeBatch([...])`). | `Promise<{ changes, lastInsertRowid }>` |
+| `executeBatch(id, [{ sql, params? }, …])` | Several statements, **each with its own parameters**, as one atomic unit (one transaction): any failure, guard refusal included, rolls back all of them. Each entry holds exactly one statement. An empty list does nothing. Also on `agentView()` and on a standalone `DoltLiteInstance` (`instance.executeBatch([...])`). | `Promise<{ changes, lastInsertRowid, results }>` |
 | `describe()` | Sandbox name, prefix and the status of every instance. | `Promise<WorkspaceDescription>` |
 | `listInstances()` | `{ id, instanceId, filePath, sandboxBranch, sourceBranch }` per instance. | `Promise<InstanceInfo[]>` |
 | `status()` | Per instance: `uncommitted` tables, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`, `sourceMissing` (someone deleted the source branch: nothing can merge; `destroy({ discard: true })` still works). | `Promise<InstanceStatus[]>` |
@@ -180,6 +180,7 @@ Remember four things: **parameters for values, `saveWork` before `mergeBack`, al
 Result shapes (all plain JSON):
 
 - `ExecuteResult`: `{ changes, lastInsertRowid, rows? }` (`rows` when the statement returns rows, for example `RETURNING`).
+- `BatchResult` (from `executeBatch`): `{ changes, lastInsertRowid, results }`, with one `BatchStatementResult` `{ changes, lastInsertRowid, rows? }` per statement (section 5).
 - `InstanceInfo`: `{ id, instanceId, filePath, sandboxBranch, sourceBranch }` (`instanceId` equals `id`; it is the name every other result uses, so prefer it). `InstanceStatus` adds `uncommitted: { table_name, staged, status: "new table" | "modified" | "deleted" }[]`, `unmergedCommits`, `behindSource`, `sourceDirty`, `ignoredChanges`. `WorkspaceDescription`: `{ sandboxBranch, sandboxPrefix, instances: InstanceStatus[] }`.
 - `InstanceDiff`: `{ instanceId, tables: [{ name, diffType, primaryKeyChanged?, uncommitted?, stat?, rows?, patch? }] }`. `stat` counts rows and cells (`rows_added`, `rows_deleted`, `rows_modified`, …). With `includeRows`, each row has `from_<col>` and `to_<col>` per column plus `diff_type` (`added`, `modified`, `removed`; the missing side is `null`). With `format: "patch"`, `patch` is a list of SQL statements (`UPDATE "p" SET "name"='z' WHERE "id"=1;`). Only changed tables are listed.
 - `InstanceLog`: `{ instanceId, commits: LogCommit[] }` with `LogCommit` = `{ commit_hash, committer, email, date, message }` (all strings), newest first, the sandbox's own commits only.
@@ -239,6 +240,18 @@ A source branch other than `main` (a `staging` branch that a person promotes lat
 - **`queryInstance`** accepts exactly one statement and runs it read-only. Rows come back as plain objects.
 - **`executeInstance`** with one statement and `params` runs it atomically. With several statements in one string (no parameters allowed) they run in one transaction; if one fails the whole string is rolled back.
 - **`executeBatch`** runs several statements with parameters atomically: `await ws.executeBatch("orders", [{ sql: "INSERT INTO orders(id, customer_id, status) VALUES (?, ?, 'new')", params: [7, "cust-0001"] }, { sql: "INSERT INTO order_lines(order_id, line_no, qty) VALUES (?, 1, ?)", params: [7, 2] }])`. Use it for one logical change that needs several statements, so a crash or an error can never leave half of it in the sandbox. With the mapper: `const stmts = toSql(order(change, mappings))`, then one `executeBatch` per database with that database's statements, in order (statements of different databases cannot share a transaction; the merge is still all or nothing).
+- **What `executeBatch` returns:** `results` has one entry per statement, in order; `changes` is their sum and `lastInsertRowid` the last one.
+  - `rows` is there exactly when the statement returns columns (`RETURNING`, `SELECT`), and is `[]` when no row matched. The values are those of `executeInstance`: an integer beyond 2^53 is a `bigint` and a BLOB a `Uint8Array` (`toJsonValue` makes them JSON-safe).
+  - `changes` counts every row the statement inserted, updated or deleted, **those changed by its triggers and foreign-key actions included** (a `SELECT`: 0). `executeInstance` does not count those for a statement that returns no columns, so the two numbers can differ.
+  - `lastInsertRowid` is the connection's last inserted rowid after the statement. A statement that inserts nothing keeps the one from before, which can be from an earlier call: read it only after an insert, or use `RETURNING`.
+  - If any statement fails, the call throws: there are no results and nothing is kept, also not of the `RETURNING` statements before it.
+
+  ```ts
+  const { results } = await ws.executeBatch("orders", [
+    { sql: "INSERT INTO orders(customer_id, status) VALUES (?, 'new') RETURNING id", params: ["cust-0001"] }
+  ]);
+  const [{ id }] = results[0]!.rows as [{ id: number }];
+  ```
 - **There is no `BEGIN`/`COMMIT` across calls** (`TRANSACTION_CONTROL_NOT_ALLOWED`). The whole sandbox is your transaction: it is merged all or nothing, and a failed sequence is simply discarded.
 - **Writes change the working set, not history.** They become history at `saveWork`.
 - **Always pass values as `params`**, never build SQL from data. DDL is ordinary SQL too (`CREATE TABLE`, `CREATE VIEW`, `ALTER`): in a sandbox it is saved and merged like data.

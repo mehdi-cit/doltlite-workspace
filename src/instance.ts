@@ -8,7 +8,7 @@ import { canonicalizePath } from "./internal/paths.js";
 import { assertBusyTimeout } from "./internal/sql.js";
 import * as vc from "./ops/vc.js";
 import { runExecute, runExecuteBatch, runQuery } from "./ops/query.js";
-import type { BatchStatement, ConflictReport, ExecuteResult, StatusRow } from "./types.js";
+import type { BatchResult, BatchStatement, ConflictReport, ExecuteResult, StatusRow } from "./types.js";
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
 
@@ -114,7 +114,7 @@ export class DoltLiteInstance {
   }
 
   /** Several statements with their own parameters as one atomic unit (one transaction). Guarded when workspace-owned. */
-  executeBatch(statements: readonly BatchStatement[]): Promise<ExecuteResult> {
+  executeBatch(statements: readonly BatchStatement[]): Promise<BatchResult> {
     return runExecuteBatch(this, statements);
   }
 

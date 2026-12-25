@@ -17,7 +17,7 @@ import { allStatus, listInstances } from "./ops/readonly.js";
 import { saveWork } from "./ops/save.js";
 import { previewSync, syncFromSource } from "./ops/sync.js";
 import { assertNothingUnmerged, closeConnections, deleteSandboxes } from "./ops/teardown.js";
-import type { AgentInstanceStatus, AgentWorkspace, BatchStatement, DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, SyncOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
+import type { AgentInstanceStatus, AgentWorkspace, BatchResult, BatchStatement, DiffOptions, ExecuteResult, InstanceAttachOptions, InstanceDiff, InstanceInfo, InstanceLog, InstanceOutcome, InstanceStatus, LogOptions, MergeBackOptions, MergePreview, SyncOptions, WorkspaceDescription, WorkspaceOptions } from "./types.js";
 
 /**
  * A set of attached DoltLite files, each with a private sandbox branch of the same name (spec 3, 4).
@@ -130,7 +130,7 @@ export class Workspace {
    * Several statements, each with its own parameters, as one atomic unit in one transaction, under the execution guard. Any
    * failure rolls back all of them. Use it for one logical change that needs several statements (an order and its lines).
    */
-  async executeBatch(id: string, statements: readonly BatchStatement[]): Promise<ExecuteResult> {
+  async executeBatch(id: string, statements: readonly BatchStatement[]): Promise<BatchResult> {
     return runExecuteBatch(this.getInstance(id), statements);
   }
 

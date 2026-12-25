@@ -7,7 +7,7 @@ import { integerToResult, normalizeRow } from "../internal/json.js";
 import { mutexFor } from "../internal/registry.js";
 import { isOnlyTrivia, skipTrivia } from "../internal/sql.js";
 import type { DoltLiteInstance } from "../instance.js";
-import type { BatchStatement, ExecuteResult } from "../types.js";
+import type { BatchResult, BatchStatement, BatchStatementResult, ExecuteResult } from "../types.js";
 
 const MIN_INT64 = -(2n ** 63n);
 const MAX_INT64 = 2n ** 63n - 1n;
@@ -137,7 +137,7 @@ export async function runExecute(inst: DoltLiteInstance, sql: string, params?: u
  * the guard just before it runs, and any failure rolls back all of them. Each entry must hold exactly one statement. An empty
  * list does nothing. Takes the file mutex first, then the connection queue (like runExecute).
  */
-export async function runExecuteBatch(inst: DoltLiteInstance, statements: readonly BatchStatement[]): Promise<ExecuteResult> {
+export async function runExecuteBatch(inst: DoltLiteInstance, statements: readonly BatchStatement[]): Promise<BatchResult> {
   let release: (() => void) | undefined;
   try {
     if (!Array.isArray(statements)) throw new LibraryError("INVALID_ARGUMENT", "executeBatch takes an array of { sql, params? }.");
@@ -152,14 +152,18 @@ export async function runExecuteBatch(inst: DoltLiteInstance, statements: readon
       }
     });
     const conn = inst.connection();
-    if (jobs.length === 0) return { changes: 0, lastInsertRowid: 0 };
+    if (jobs.length === 0) return { changes: 0, lastInsertRowid: 0, results: [] };
     release = await mutexFor(inst.filePath).acquire();
     return await conn.enqueue(async () => {
       try {
         await conn.beginImmediate();
-        let result: ExecuteResult;
+        let result: BatchResult;
         try {
-          const before = Number(await conn.scalar("SELECT total_changes()"));
+          // total_changes(), not the statement's own count, so that triggers and cascades count and the entries add up
+          const counters = async () => (await conn.get("SELECT total_changes() AS changes, last_insert_rowid() AS id")) as { changes: number; id: number | bigint };
+          const start = await counters();
+          let seen = start;
+          const results: BatchStatementResult[] = [];
           for (const [i, job] of jobs.entries()) {
             await breathe();
             const prepared = conn.prepareCaller(job.text);
@@ -167,13 +171,20 @@ export async function runExecuteBatch(inst: DoltLiteInstance, statements: readon
               throw new LibraryError("INVALID_ARGUMENT", `statements[${i}] holds more than one statement; give each statement its own entry.`, inst.id);
             }
             checkParameterCount(prepared.parameterCount, job.params.length, inst.id);
-            prepared.stmt.run(...job.params);
+            let rows: unknown[] | undefined;
+            if (prepared.stmt.columns().length > 0) {
+              prepared.stmt.setReadBigInts(true);
+              rows = prepared.stmt.all(...job.params).map((r) => normalizeRow(r));
+            } else {
+              prepared.stmt.run(...job.params);
+            }
+            const now = await counters();
+            results.push({ changes: Number(now.changes) - Number(seen.changes), lastInsertRowid: integerToResult(now.id), ...(rows === undefined ? {} : { rows }) });
+            seen = now;
           }
-          const after = Number(await conn.scalar("SELECT total_changes()"));
-          const lastId = await conn.scalar("SELECT last_insert_rowid()");
           await assertNoNonlocalRules(inst, conn); // inside the transaction: a rule is rolled back with everything else
           await conn.commit();
-          result = { changes: after - before, lastInsertRowid: integerToResult(lastId as number | bigint) };
+          result = { changes: Number(seen.changes) - Number(start.changes), lastInsertRowid: integerToResult(seen.id), results };
         } catch (e) {
           conn.rollback();
           throw e;
