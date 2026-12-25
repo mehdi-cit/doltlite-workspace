@@ -1270,6 +1270,41 @@ How schema changes merge:
 
 **Platform note (Windows):** DoltLite cannot see that another connection has a branch checked out, so deleting a branch may succeed although another connection is parked on it. The library's own unmerged-work guard is unaffected.
 
+### Durability
+
+What is in a file after a failure. "Tested" names a test of this repository. "Source" is the code of DoltLite v0.51.15, read but not tested. No power was cut in any test.
+
+**The settings.** Every driver connection has `synchronous=FULL`, `journal_mode=wal`, `fullfsync=0` and `checkpoint_fullfsync=0` (tested: `test/probes/p24-durability.test.ts`). The library does not change them. A workspace can read these pragmas but not set them (`ASSIGNABLE_PRAGMAS` in `src/internal/guard.ts`). DoltLite syncs the same way for `NORMAL`, `FULL` and `EXTRA`, and does not sync with `OFF` (source: `src/prolly_btree.c:1867-1873`, `src/chunk_store.c:222-227`).
+
+**A killed or crashed process** (the operating system keeps running):
+
+- What a call has acknowledged is in the file. Edits that were not saved stay in the sandbox as uncommitted changes (tested: `test/integration/durability.test.ts`, on a copy of the file taken right after the write).
+- A call that was running is either applied or not: a multi-statement execute and `saveWork` are all or nothing, and an interrupted `mergeBack` is finished by `resume: true` and another `mergeBack` (tested with kills: `test/adversarial/lifecycle-crash.test.ts`).
+
+**A power loss or an operating system crash.** A SQL commit, `dolt_commit` and a branch move add their data to the one file, then a root record, and sync the file before they return (source: `src/chunk_store_commit.c:653` and `:747`). What the sync reaches depends on the platform (source: `src/os_unix.c:3946-4015` for Linux and macOS):
+
+| Platform | Sync | Acknowledged commits after a power loss |
+|---|---|---|
+| Windows | `FlushFileBuffers` | kept, if the drive honours the flush |
+| Linux | `fsync` or `fdatasync` | kept, if the drive honours the flush |
+| macOS | `fsync`, which does not empty the drive's cache (`F_FULLFSYNC` is used only with `fullfsync=1`) | **the most recent ones can be lost** |
+
+- A commit that was interrupted is discarded at the next open, and the state before it is there (source: every chunk is checked against its hash and every root record is sealed; tested on a file cut off in the middle of its last write: `test/integration/durability.test.ts`).
+- **One rare state:** the end of the last, unacknowledged commit reached the disk, but part of its content did not. Reads show the state before it. Every write fails with "database is locked" (`retryable: true`), also after reopening, although nobody else uses the file; a `mergeBack` with nothing left to merge still reports `skipped`. Close every connection to the file and call `compactDatabase(path)`: it repairs the file and keeps the previous state, sandboxes included (tested with damage made by hand: `test/integration/durability.test.ts`).
+- `createDatabase` puts the finished file in place without syncing the folder (source: `src/create-database.ts`). On Linux and macOS a power loss right after it returns could lose the file name (assumed from POSIX rules, not observed).
+- `compactDatabase` writes and syncs a new file, then renames it over the old one (source: `src/doltlite_gc.c:981-1065`).
+
+**Several files are not atomic together.** A kill or a power loss between two commits of one call leaves some files done and others not (section 6; tested with kills: `test/adversarial/lifecycle-crash.test.ts`). On macOS, a power loss may also undo a merge in one file and not in another although `mergeBack` had returned (follows from the table, not tested).
+
+**Not known:** the behaviour with a real power cut, on network drives and in cloud-synced folders.
+
+**What an application should do:**
+
+- Use a fixed sandbox name and keep a record of the job, and resume after a failure (7.4). After a power loss, also check that what the record calls merged is in the files.
+- Keep backups (see "Database files" above), especially where losing the last commits matters.
+- Never set `PRAGMA synchronous = OFF` through a standalone `DoltLiteInstance`, which has no guard: without syncs a power loss could damage the whole file (source, not tested). A workspace refuses it.
+- If every write to a file says busy after a power loss although nobody else uses it: copy the file, close every connection and stop other processes that use it, then call `compactDatabase(path)`.
+
 ---
 
 ## 13. Hints, agents and the guard
@@ -1359,6 +1394,7 @@ Single-instance calls rethrow the **native DoltLite error unchanged**, with `ins
 | Symptom or question | Answer |
 |---|---|
 | `AUTOINCREMENT` ids have gaps, or differ from what I expected | DoltLite keeps one counter per **file**, shared by every branch and process. Ids stay unique across sandboxes, but they are not consecutive in one of them. |
+| After a power loss, every write to one file says "database is locked", although nobody else uses it | The last commit reached the disk only in part. Close every connection and call `compactDatabase(path)` (section 12, [Durability](#durability)). |
 | `diff` or `compareRevisions` says `rowsUnavailable` | The table is, or was, called `stat` or `summary`: DoltLite cannot list its row changes. The counts are right. Prefer another table name. |
 | `compareRevisions` shows `schemaChanged` but no changed rows | DoltLite compares rows by the position of their columns, so a renamed or replaced column whose values are equal changes no row. |
 | `mergeBack` says `UNSAVED_WORK` | You forgot `saveWork`. |

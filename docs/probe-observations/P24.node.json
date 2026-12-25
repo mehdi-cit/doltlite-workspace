@@ -1,0 +1,20 @@
+{
+  "main": {
+    "synchronous": 2,
+    "journal_mode": "wal",
+    "fullfsync": 0,
+    "checkpoint_fullfsync": 0
+  },
+  "branch": {
+    "synchronous": 2,
+    "journal_mode": "wal",
+    "fullfsync": 0,
+    "checkpoint_fullfsync": 0
+  },
+  "readOnly": {
+    "synchronous": 2,
+    "journal_mode": "wal",
+    "fullfsync": 0,
+    "checkpoint_fullfsync": 0
+  }
+}

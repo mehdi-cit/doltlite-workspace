@@ -12,6 +12,7 @@ Environment: Windows 11 x64, Node 24.22.1, Bun 1.4.5, `@dolthub/doltlite` 0.51.1
 | P06 | | pass | partly (`--abort` keeps the transaction) |
 | P07 to P12 | | pass | yes |
 | P13 to P23 | | pass | yes, with notes below |
+| P24 | | pass on Node (added later, not run under Bun) | not in the spec |
 
 ## P01 GATE: `dolt_merge('--no-ff','--no-commit', ?)` inside `BEGIN IMMEDIATE`
 - Ran: `main` and `ws-a`, fast-forwardable case and diverged case. Read `dolt_hashof('HEAD')`, `BEGIN IMMEDIATE`, `SELECT dolt_merge('--no-ff','--no-commit',?)` with the branch bound.
@@ -96,3 +97,6 @@ Environment: Windows 11 x64, Node 24.22.1, Bun 1.4.5, `@dolthub/doltlite` 0.51.1
 
 ## P23
 - A path with a space and an `@` in the directory and the file name, and branch names `ws-feature/x@y` and `ws-plain`, open the right file and branch; a write on one branch is invisible on the other.
+
+## P24
+- Main, branch and read-only connections: `synchronous` 2 (FULL), `journal_mode` wal, `fullfsync` 0, `checkpoint_fullfsync` 0 (GUIDE 12, Durability).

@@ -606,7 +606,7 @@ try {
 6. After a resume the sandboxes hold the saved commits and any unsaved edits of the stopped run (`status()` lists those in `uncommitted`; show them as "unsaved edits from before the restart"; `saveWork` or a merge commits them). A resumed record with `pendingPartial: true` allows only `mergeBack()` (finishing) until it succeeds.
 7. Remove the record when the session is explicitly ended (`destroy` with or without `discard`).
 
-Guarantees this gives: merged data is on main; unmerged work is in the sandboxes; a graceful stop and a hard kill lose nothing that was acknowledged; a failed resume never deletes anything. Treat an unreadable or invalid record as a problem to report: rename it (do not delete it), and list its sandbox as a leftover (section 15).
+Guarantees this gives: merged data is on main; unmerged work is in the sandboxes; a graceful stop and a hard kill lose nothing that was acknowledged; a failed resume never deletes anything. A power loss is different: on macOS it can undo the most recent acknowledged commits, and if afterwards every write to a file says busy, `compactDatabase(path)` repairs it (`GUIDE.md` section 12, "Durability"). Treat an unreadable or invalid record as a problem to report: rename it (do not delete it), and list its sandbox as a leftover (section 15).
 
 ---
 
