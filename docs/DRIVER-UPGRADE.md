@@ -140,3 +140,12 @@ A fix of the crash does not remove the name collision: `dolt_diff_stat(...)` wit
 - [ ] `GUIDE.md`: the introduction of 7.11, "The driver can crash" in section 12 "Limits to plan for".
 - [ ] `MINI-GUIDE.md`: the `PROCESS_CRASHED` row of the error table.
 - [ ] `test-drive/DRIVER-CRASH.md`: say which version fixed it.
+
+### After #6633 is fixed ([dolthub/doltlite#6633](https://github.com/dolthub/doltlite/issues/6633))
+
+- [ ] `test/integration/durability.test.ts`, "content lost but the end of the commit kept": it pins the refused writes and will fail. Change it to expect that the write succeeds.
+- [ ] `GUIDE.md`: "One rare state" and the advice on it in section 12 "Durability", and the matching row of the section 15 pitfalls. Check `README.md` and `MINI-GUIDE.md` for the same statement.
+
+### After an answer to #6634 ([dolthub/doltlite#6634](https://github.com/dolthub/doltlite/issues/6634))
+
+- [ ] If the default of `fullfsync` changes: the pin in `test/probes/p24-durability.test.ts`, and the settings and the macOS row in `GUIDE.md` section 12 "Durability".

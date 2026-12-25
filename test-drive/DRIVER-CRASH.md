@@ -6,6 +6,11 @@ Reported to the DoltLite team on 2026-12-24 (both defects are in the engine, not
 - [dolthub/doltlite#6631](https://github.com/dolthub/doltlite/issues/6631): the crash with tables named `stat` or `summary` (text: `upstream/issue-2-diff-stat.md`).
 - [dolthub/doltlite#6632](https://github.com/dolthub/doltlite/issues/6632): the crashes under Bun on Windows (details: `docs/BUN_CRASH.md`).
 
+Reported on 2026-12-25, about power loss, not about this crash:
+
+- [dolthub/doltlite#6633](https://github.com/dolthub/doltlite/issues/6633): after a torn last commit every write says "database is locked" until `dolt_gc()` (text: `upstream/issue-4-torn-commit-blocks-writes.md`).
+- [dolthub/doltlite#6634](https://github.com/dolthub/doltlite/issues/6634): the durability of commits on macOS without `fullfsync`, a request to document it (text: `upstream/issue-3-macos-fullfsync.md`).
+
 **Summary.** On Windows, `doltlite.node` 0.51.15 sometimes dies with an access violation (0xC0000005) when it opens or locks a file. DoltLite opens the database file and its lock file through the SQLite VFS with a file name that it allocated itself. The VFS asks `sqlite3_uri_parameter()` / `sqlite3_uri_boolean()` for `exclusive` and `psow` on that name. Those functions walk **backwards** from the name until they find four zero bytes, which only names made by SQLite (`sqlite3_create_filename`, or the name SQLite passes to `xOpen`) have in front of them. With any other name the walk reads whatever lies before the allocation, and now and then reaches an unmapped page.
 
 **Rate.** About one crash in several thousand open/commit cycles in one process: 5 crashes in 18 runs of up to 3,000 cycles through the library, and one in a replay of the same calls with the driver alone.
