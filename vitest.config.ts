@@ -13,6 +13,8 @@ export default defineConfig({
   },
   test: {
     include: ["test/**/*.test.ts"],
+    // builds dist/ when it is missing or out of date, once, before the test files run side by side
+    globalSetup: ["test/support/build-once.ts"],
     // adversarial probes pin known issues (docs/ISSUES-FOUND.md) and need a fresh dist/: run them with `npm run test:adversarial`
     exclude: process.argv.some((a) => a.includes("adversarial")) ? [] : ["test/adversarial/**"],
     pool: "forks",

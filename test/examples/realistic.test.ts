@@ -1,9 +1,9 @@
 // End-to-end test of examples/realistic: real files, real merge, and the integrity claims of the example's README.
 // In-process runs use the package sources (vitest aliases the package name); the spawned runs use the built package on this Node.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, it, expect, beforeAll } from "../support/t.js";
+import { describe, it, expect } from "../support/t.js";
 import { vi } from "vitest";
 
 // Spawns real processes; see sophisticated.test.ts for the timeout rationale.
@@ -195,12 +195,6 @@ describe("examples/realistic: the example application", () => {
 });
 
 describe("examples/realistic: run as a consumer would (built package, plain node)", () => {
-  beforeAll(() => {
-    const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
-    if (fs.existsSync(cli)) execFileSync(process.execPath, [cli, "run", "build"], { cwd: root, stdio: "pipe" });
-    else execFileSync("npm", ["run", "build"], { cwd: root, stdio: "pipe", shell: process.platform === "win32" });
-  });
-
   const stripFlags = Number(process.versions.node.split(".")[0]) >= 24 ? [] : ["--experimental-strip-types"];
 
   it("node examples/realistic/main.ts prints the integrity report and exits 0, with and without --data", () => {

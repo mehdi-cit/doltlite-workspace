@@ -2,10 +2,10 @@
 // type-check the TypeScript ones, run each script with plain node (they import "doltlite-workspace" the way a user would) and
 // check the lines that matter. The TypeScript scripts run through Node's built-in type stripping (native on Node 24; Node 22.12
 // needs --experimental-strip-types), so no extra tool is needed.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, it, expect, beforeAll } from "../support/t.js";
+import { describe, it, expect } from "../support/t.js";
 import { vi } from "vitest";
 
 // Spawns real processes; see sophisticated.test.ts for the timeout rationale.
@@ -70,13 +70,7 @@ const VARIANTS = [
 const toLines = (text: string) => text.split(/\r?\n/);
 const withoutNodeWarnings = (stderr: string) => toLines(stderr).filter((l) => l.trim() !== "" && !l.includes("(node:") && !l.includes("--trace-warnings")).join("\n");
 
-beforeAll(() => {
-  // the examples run against the built package, exactly as a consumer would
-  const cli = path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  if (fs.existsSync(cli)) execFileSync(process.execPath, [cli, "run", "build"], { cwd: root, stdio: "pipe" });
-  else execFileSync("npm", ["run", "build"], { cwd: root, stdio: "pipe", shell: process.platform === "win32" });
-});
-
+// the examples run against the built package, exactly as a consumer would (built by test/support/build-once.ts)
 describe("examples/", () => {
   it("every example script has expectations here, in both variants, and every expectation has a script", () => {
     for (const { dir, ext } of VARIANTS) {
