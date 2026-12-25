@@ -216,12 +216,16 @@ describe("C3/C4/C7 across processes", () => {
         const child: ChildProcess = spawn(process.execPath, [WORKER, JSON.stringify({ action: "merge", files: [{ id: "a", file }], sandbox: s, resume: true, busyMs: 5000 })], { stdio: ["ignore", "pipe", "pipe"] });
         const lines: string[] = [];
         readline.createInterface({ input: child.stdout! }).on("line", (l) => lines.push(l));
-        child.once("exit", () => resolve(lines.filter((l) => l.startsWith("DONE") || l.startsWith("ERROR")).join(" ")));
+        let errors = "";
+        child.stderr!.on("data", (d) => { errors += String(d); });
+        // "close", not "exit": all output was read. A process that ended without an answer says how (0xc0000005: DRIVER-CRASH.md)
+        child.once("close", (code, signal) => resolve(lines.filter((l) => l.startsWith("DONE") || l.startsWith("ERROR")).join(" ")
+          || `no answer: ${signal ?? `exit code 0x${((code ?? 0) >>> 0).toString(16)}`}, last output "${lines.at(-1) ?? ""}", ${errors.slice(0, 500)}`));
       });
       const results = await Promise.all(sandboxes.map(run));
       const landed = ids(file);
       if (!(landed.includes(100) && landed.includes(101))) console.log("C3 round", round, results, landed);
-      expect(results.every((r) => r.startsWith("DONE"))).toBe(true);
+      expect(results).toEqual([expect.stringMatching(/^DONE/), expect.stringMatching(/^DONE/)]);
       expect(landed).toEqual([1, 100, 101]);
     }
   });
