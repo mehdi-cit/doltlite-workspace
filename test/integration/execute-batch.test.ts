@@ -147,6 +147,15 @@ describe("executeBatch results", () => {
     expect(() => JSON.stringify(toJsonValue(batched))).not.toThrow();
   });
 
+  it("executeInstance and executeBatch give the exact id of a plain insert beyond 2^53, too", async () => {
+    const { ws } = await attached();
+    const single = await ws.executeInstance("p", "INSERT INTO t VALUES (?, 'a')", [9007199254740995n]);
+    expect(single).toEqual({ changes: 1, lastInsertRowid: "9007199254740995" });
+    const batch = await ws.executeBatch("p", [{ sql: "INSERT INTO t VALUES (?, 'b')", params: [9007199254740997n] }]);
+    expect(batch.lastInsertRowid).toBe("9007199254740997");
+    expect(await ws.executeInstance("p", "INSERT INTO t VALUES (3, 'c')")).toEqual({ changes: 1, lastInsertRowid: 3 });
+  });
+
   it("a failing statement after a RETURNING one gives no results and leaves nothing behind", async () => {
     const { ws } = await attached();
     let result: unknown = "no result";

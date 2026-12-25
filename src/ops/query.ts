@@ -233,7 +233,10 @@ async function executeSingle(conn: Conn, stmt: ReturnType<Conn["prepareCaller"]>
     return { changes: after - before, lastInsertRowid: integerToResult(lastId as number | bigint), rows };
   }
   const r = await conn.withRetry(() => stmt.run(...params));
-  return { changes: Number(r.changes), lastInsertRowid: integerToResult(r.lastInsertRowid) };
+  let id: number | bigint = r.lastInsertRowid;
+  // the driver rounds an id beyond 2^53 here (also with setReadBigInts): read the exact one
+  if (!Number.isSafeInteger(Number(id))) id = (await conn.scalar("SELECT last_insert_rowid()")) as number | bigint;
+  return { changes: Number(r.changes), lastInsertRowid: integerToResult(id) };
 }
 
 async function executeMany(inst: DoltLiteInstance, conn: Conn, first: ReturnType<Conn["prepareCaller"]>, params: unknown[]): Promise<ExecuteResult> {
